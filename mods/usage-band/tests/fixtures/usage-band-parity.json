@@ -1,0 +1,1527 @@
+{
+  "about": "Shared parity cases for usage-band and Lydra. Inputs are fake. Expected values come from usage-band hooks/view.ts, pills.ts and account.ts run on the inputs (generated, not hand-computed); each case cites its source. The state field is a Lydra rule (no_data: no known window in the file; unreadable: not JSON or no limits list).",
+  "nowMs": 1792152000000,
+  "windows": {
+    "fiveHourMs": 18000000,
+    "weeklyMs": 604800000,
+    "pollFreshMs": 180000,
+    "warnAt": 60,
+    "hotAt": 85
+  },
+  "limits": [
+    {
+      "name": "5h 22% with 1h29m left: mark 70.33, no pace warning",
+      "from": "view.test.ts pace tests, readLimit",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 22,
+            "resetsAt": "2026-10-16T13:29:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 22,
+            "resetsAt": "2026-10-16T13:29:00.000Z",
+            "leftMs": 5340000,
+            "mark": 70.33333333333334,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "5h 90% at mark 50: full in 1000000 ms, hot",
+      "from": "view.test.ts \"pace: 50% used 1h into 5h\"",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z",
+            "leftMs": 9000000,
+            "mark": 50,
+            "fullInMs": 1000000,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "5h 40% at mark 30: pace gives warn",
+      "from": "view.test.ts \"pace: 50% used 1h into 5h\"",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 40,
+            "resetsAt": "2026-10-16T15:30:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 40,
+            "resetsAt": "2026-10-16T15:30:00.000Z",
+            "leftMs": 12600000,
+            "mark": 30.000000000000004,
+            "fullInMs": 8100000,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "5h 50% one hour in: full in one hour, warn",
+      "from": "view.test.ts \"pace: 50% used 1h into 5h\" (exact case)",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-16T16:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 50,
+            "resetsAt": "2026-10-16T16:00:00.000Z",
+            "leftMs": 14400000,
+            "mark": 19.999999999999996,
+            "fullInMs": 3600000,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "7d 90% one hour before reset: behind the clock, hot, no pace",
+      "from": "view.test.ts \"pace: behind the clock never warns\"",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 90,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 90,
+            "resetsAt": "2026-10-16T13:00:00.000Z",
+            "leftMs": 3600000,
+            "mark": 99.40476190476191,
+            "fullInMs": null,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "level 60 warns",
+      "from": "pills.ts level",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 60,
+            "resetsAt": "2026-10-23T12:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 60,
+            "resetsAt": "2026-10-23T12:00:00.000Z",
+            "leftMs": 604800000,
+            "mark": 0,
+            "fullInMs": null,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "level 59 does not",
+      "from": "pills.ts level",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 59,
+            "resetsAt": "2026-10-23T12:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 59,
+            "resetsAt": "2026-10-23T12:00:00.000Z",
+            "leftMs": 604800000,
+            "mark": 0,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "level 85 is hot on a per-model weekly row",
+      "from": "pills.ts level",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day_fable",
+            "percentUsed": 85,
+            "resetsAt": "2026-10-23T12:00:00.000Z",
+            "label": "Fable"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day_fable",
+            "label": "Fable 7-day",
+            "pct": 85,
+            "resetsAt": "2026-10-23T12:00:00.000Z",
+            "leftMs": 604800000,
+            "mark": 0,
+            "fullInMs": null,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "a per-model weekly row: mark 42.86, pace, API label",
+      "from": "view.test.ts \"a per-model weekly row gets the 7-day mark\"",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day_fable",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-20T12:00:00.000Z",
+            "label": "Fable"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day_fable",
+            "label": "Fable 7-day",
+            "pct": 50,
+            "resetsAt": "2026-10-20T12:00:00.000Z",
+            "leftMs": 345600000,
+            "mark": 42.85714285714286,
+            "fullInMs": 259200000,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "no resetsAt: no left, mark or pace",
+      "from": "view.ts readLimit",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 10
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 10,
+            "resetsAt": null,
+            "leftMs": null,
+            "mark": null,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "full file: order 5-hour, Fable, 7-day; split; plan; stale (at 240 s old)",
+      "from": "register.tsx details pane order [limits[0], ...extras, limits[1]]",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792151760000,
+        "plan": "Team",
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 82,
+            "resetsAt": "2026-10-17T12:00:00.000Z"
+          },
+          {
+            "kind": "seven_day_fable",
+            "percentUsed": 21,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "ofWeekly": 11,
+            "label": "Fable"
+          },
+          {
+            "kind": "five_hour",
+            "percentUsed": 22,
+            "resetsAt": "2026-10-16T13:29:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792151760000,
+        "plan": "Team",
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 22,
+            "resetsAt": "2026-10-16T13:29:00.000Z",
+            "leftMs": 5340000,
+            "mark": 70.33333333333334,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          },
+          {
+            "kind": "seven_day_fable",
+            "label": "Fable 7-day",
+            "pct": 21,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": 11
+          },
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 82,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": {
+          "shares": [
+            {
+              "label": "Fable",
+              "pct": 11
+            }
+          ],
+          "restPct": 71
+        }
+      }
+    },
+    {
+      "name": "split: rest is raw week minus raw share, rounded once",
+      "from": "register.tsx rest = max(0, l.pct - used), Math.round at draw",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 50.5,
+            "resetsAt": "2026-10-17T12:00:00.000Z"
+          },
+          {
+            "kind": "seven_day_fable",
+            "percentUsed": 20,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "ofWeekly": 10.4,
+            "label": "Fable"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day_fable",
+            "label": "Fable 7-day",
+            "pct": 20,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": 10
+          },
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 51,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": {
+          "shares": [
+            {
+              "label": "Fable",
+              "pct": 10
+            }
+          ],
+          "restPct": 40
+        }
+      }
+    },
+    {
+      "name": "two shares: Opus 3%, Fable 7%, other 40%",
+      "from": "register.tsx:698-704 (shares in file order, rest = week - sum)",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-17T12:00:00.000Z"
+          },
+          {
+            "kind": "seven_day_opus",
+            "percentUsed": 3,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "ofWeekly": 3,
+            "label": "Opus"
+          },
+          {
+            "kind": "seven_day_fable",
+            "percentUsed": 8,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "ofWeekly": 7,
+            "label": "Fable"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day_opus",
+            "label": "Opus 7-day",
+            "pct": 3,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": 3
+          },
+          {
+            "kind": "seven_day_fable",
+            "label": "Fable 7-day",
+            "pct": 8,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": 7
+          },
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 50,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": {
+          "shares": [
+            {
+              "label": "Opus",
+              "pct": 3
+            },
+            {
+              "label": "Fable",
+              "pct": 7
+            }
+          ],
+          "restPct": 40
+        }
+      }
+    },
+    {
+      "name": "a per-model row with no share makes no split",
+      "from": "view.ts shares need ofWeekly",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-17T12:00:00.000Z"
+          },
+          {
+            "kind": "seven_day_fable",
+            "percentUsed": 8,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "label": "Fable"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day_fable",
+            "label": "Fable 7-day",
+            "pct": 8,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          },
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 50,
+            "resetsAt": "2026-10-17T12:00:00.000Z",
+            "leftMs": 86400000,
+            "mark": 85.71428571428572,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "duplicate kinds: the first entry wins",
+      "from": "view.ts readLimit uses find",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          },
+          {
+            "kind": "five_hour",
+            "percentUsed": 80,
+            "resetsAt": "2026-10-16T14:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 50,
+            "resetsAt": "2026-10-16T13:00:00.000Z",
+            "leftMs": 3600000,
+            "mark": 80,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "duplicate kinds: the first live entry wins",
+      "from": "view.ts keptLimits then find",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-16T11:59:00.000Z"
+          },
+          {
+            "kind": "five_hour",
+            "percentUsed": 80,
+            "resetsAt": "2026-10-16T14:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 80,
+            "resetsAt": "2026-10-16T14:00:00.000Z",
+            "leftMs": 7200000,
+            "mark": 60,
+            "fullInMs": 2700000,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "a non-number at is stale, not unreadable",
+      "from": "view.ts polledFresh (limitsAt undefined)",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": "soon",
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": null,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z",
+            "leftMs": 9000000,
+            "mark": 50,
+            "fullInMs": null,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "past-reset windows dropped, 5h included",
+      "from": "view.ts keptLimits",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-16T11:59:00.000Z"
+          },
+          {
+            "kind": "seven_day",
+            "percentUsed": 79,
+            "resetsAt": "2026-10-16T11:59:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [],
+        "split": null
+      }
+    },
+    {
+      "name": "a window resetting exactly now is dropped",
+      "from": "view.ts keptLimits (Date.parse > now)",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 50,
+            "resetsAt": "2026-10-16T12:00:00.000Z"
+          },
+          {
+            "kind": "seven_day",
+            "percentUsed": 30,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 30,
+            "resetsAt": "2026-10-16T13:00:00.000Z",
+            "leftMs": 3600000,
+            "mark": 99.40476190476191,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "stale reading (200 s old): no pace; fallback label title-cases each word",
+      "from": "view.test.ts \"before a reply, the last kept limits show faded\"; view.ts windowLabel",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792151800000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z"
+          },
+          {
+            "kind": "seven_day_big_model",
+            "percentUsed": 10,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792151800000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z",
+            "leftMs": 9000000,
+            "mark": 50,
+            "fullInMs": null,
+            "alert": "hot",
+            "ofWeekly": null
+          },
+          {
+            "kind": "seven_day_big_model",
+            "label": "Big Model 7-day",
+            "pct": 10,
+            "resetsAt": "2026-10-16T13:00:00.000Z",
+            "leftMs": 3600000,
+            "mark": 99.40476190476191,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "staleness boundary: 179999 ms old is fresh",
+      "from": "view.ts POLLED_FRESH_MS",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792151820001,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792151820001,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z",
+            "leftMs": 9000000,
+            "mark": 50,
+            "fullInMs": 1000000,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "staleness boundary: 180000 ms old is stale",
+      "from": "view.ts POLLED_FRESH_MS",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792151820000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792151820000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z",
+            "leftMs": 9000000,
+            "mark": 50,
+            "fullInMs": null,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "staleness boundary: no at is stale",
+      "from": "view.ts polledFresh (limitsAt undefined)",
+      "nowMs": 1792152000000,
+      "file": {
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": null,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z",
+            "leftMs": 9000000,
+            "mark": 50,
+            "fullInMs": null,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "old bare-array file has no at, so it is stale",
+      "from": "register.tsx readKeptLimits (old shape)",
+      "nowMs": 1792152000000,
+      "file": [
+        {
+          "kind": "five_hour",
+          "percentUsed": 90,
+          "resetsAt": "2026-10-16T14:30:00.000Z"
+        }
+      ],
+      "expect": {
+        "state": "ok",
+        "at": null,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 90,
+            "resetsAt": "2026-10-16T14:30:00.000Z",
+            "leftMs": 9000000,
+            "mark": 50,
+            "fullInMs": null,
+            "alert": "hot",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "entries not in the RateLimit shape are skipped",
+      "from": "register.tsx isRateLimit",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour"
+          },
+          {
+            "kind": "seven_day",
+            "percentUsed": "5"
+          },
+          {
+            "kind": "seven_day_x",
+            "percentUsed": 5,
+            "resetsAt": null
+          },
+          {
+            "kind": "seven_day",
+            "percentUsed": 33,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 33,
+            "resetsAt": "2026-10-16T13:00:00.000Z",
+            "leftMs": 3600000,
+            "mark": 99.40476190476191,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "unknown kinds only: no reading",
+      "from": "register.tsx details pane \"No reading yet.\"",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "monthly",
+            "percentUsed": 10,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "no_data",
+        "at": null,
+        "plan": null,
+        "limits": [],
+        "split": null
+      }
+    },
+    {
+      "name": "empty list is no reading",
+      "from": "register.tsx details pane \"No reading yet.\"",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": []
+      },
+      "expect": {
+        "state": "no_data",
+        "at": null,
+        "plan": null,
+        "limits": [],
+        "split": null
+      }
+    },
+    {
+      "name": "unreadable file",
+      "from": "register.tsx readKeptLimits (JSON.parse throws)",
+      "nowMs": 1792152000000,
+      "rawText": "{",
+      "expect": {
+        "state": "unreadable",
+        "at": null,
+        "plan": null,
+        "limits": [],
+        "split": null
+      }
+    },
+    {
+      "name": "JS Math.round: 2.5 rounds up to 3",
+      "from": "view.ts limitPill Math.round(l.pct)",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 2.5,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 3,
+            "resetsAt": "2026-10-16T13:00:00.000Z",
+            "leftMs": 3600000,
+            "mark": 80,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "JS Math.round: -2.5 rounds up to -2",
+      "from": "view.ts limitPill Math.round(l.pct)",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": -2.5,
+            "resetsAt": "2026-10-16T13:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": -2,
+            "resetsAt": "2026-10-16T13:00:00.000Z",
+            "leftMs": 3600000,
+            "mark": 80,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "59.5 shows 60 but the alert follows the raw 59.5",
+      "from": "view.ts: level(raw pct), Math.round at draw",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 59.5,
+            "resetsAt": "2026-10-23T12:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 60,
+            "resetsAt": "2026-10-23T12:00:00.000Z",
+            "leftMs": 604800000,
+            "mark": 0,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "84.5 shows 85 but is warn, not hot",
+      "from": "view.ts: level(raw pct), Math.round at draw",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 84.5,
+            "resetsAt": "2026-10-23T12:00:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 85,
+            "resetsAt": "2026-10-23T12:00:00.000Z",
+            "leftMs": 604800000,
+            "mark": 0,
+            "fullInMs": null,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "fullIn is rounded with Math.round",
+      "from": "view.ts readLimit fullIn = Math.round(ms)",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792152000000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 33.3,
+            "resetsAt": "2026-10-16T15:36:40.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792152000000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 33,
+            "resetsAt": "2026-10-16T15:36:40.000Z",
+            "leftMs": 13000000,
+            "mark": 27.77777777777778,
+            "fullInMs": 10015015,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    }
+  ],
+  "round": [
+    {
+      "input": 2.5,
+      "expect": 3
+    },
+    {
+      "input": -2.5,
+      "expect": -2
+    },
+    {
+      "input": 0.5,
+      "expect": 1
+    },
+    {
+      "input": -0.5,
+      "expect": 0
+    },
+    {
+      "input": 1.5,
+      "expect": 2
+    },
+    {
+      "input": -1.5,
+      "expect": -1
+    },
+    {
+      "input": 3.5,
+      "expect": 4
+    },
+    {
+      "input": -3.5,
+      "expect": -3
+    },
+    {
+      "input": 0,
+      "expect": 0
+    },
+    {
+      "input": 59.5,
+      "expect": 60
+    },
+    {
+      "input": 84.5,
+      "expect": 85
+    },
+    {
+      "input": 1.4999999999999998,
+      "expect": 1
+    },
+    {
+      "input": 0.49999999999999994,
+      "expect": 0
+    },
+    {
+      "input": 2.4999,
+      "expect": 2
+    },
+    {
+      "input": 99.99,
+      "expect": 100
+    },
+    {
+      "input": -0.4,
+      "expect": 0
+    }
+  ],
+  "frames": {
+    "palette": {
+      "blue": "#2563eb",
+      "green": "#16a34a",
+      "orange": "#ea580c",
+      "red": "#dc2626",
+      "purple": "#9333ea",
+      "pink": "#db2777",
+      "teal": "#0d9488",
+      "yellow": "#ca8a04",
+      "gray": "#6b7280"
+    },
+    "strip": [
+      {
+        "color": "#2563eb",
+        "solid": "#1e4fbc"
+      },
+      {
+        "color": "#16a34a",
+        "solid": "#12823b"
+      },
+      {
+        "color": "#ea580c",
+        "solid": "#bb460a"
+      },
+      {
+        "color": "#dc2626",
+        "solid": "#b01e1e"
+      },
+      {
+        "color": "#9333ea",
+        "solid": "#7629bb"
+      },
+      {
+        "color": "#db2777",
+        "solid": "#af1f5f"
+      },
+      {
+        "color": "#0d9488",
+        "solid": "#0a766d"
+      },
+      {
+        "color": "#ca8a04",
+        "solid": "#a26e03"
+      },
+      {
+        "color": "#6b7280",
+        "solid": "#565b66"
+      },
+      {
+        "color": "#000000",
+        "solid": "#000000"
+      },
+      {
+        "color": "#ffffff",
+        "solid": "#cccccc"
+      },
+      {
+        "color": "#010203",
+        "solid": "#010202"
+      },
+      {
+        "color": "#fedcba",
+        "solid": "#cbb095"
+      }
+    ],
+    "files": [
+      {
+        "text": "{\"label\":\"HOME\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": {
+          "label": "HOME",
+          "color": "#16a34a",
+          "solid": "#12823b",
+          "side": "left"
+        }
+      },
+      {
+        "text": "{\"label\":\"home\",\"color\":\"#16A34A\",\"side\":\"left\"}",
+        "parsed": {
+          "label": "home",
+          "color": "#16a34a",
+          "solid": "#12823b",
+          "side": "left"
+        }
+      },
+      {
+        "text": "{\"label\":\"\",\"color\":\"#16a34a\",\"side\":\"right\"}",
+        "parsed": {
+          "label": "",
+          "color": "#16a34a",
+          "solid": "#12823b",
+          "side": "off"
+        }
+      },
+      {
+        "text": "{\"label\":\"WORK\",\"color\":\"Blue\",\"side\":\"right\"}",
+        "parsed": {
+          "label": "WORK",
+          "color": "#2563eb",
+          "solid": "#1e4fbc",
+          "side": "right"
+        }
+      },
+      {
+        "text": "{\"label\":\"x\",\"color\":\"toString\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"X\",\"color\":\"mauve\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"X\",\"color\":\"#16a34a\",\"side\":\"up\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":5,\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"A:B\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"A,B\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"tab\\there\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"nul\\u0001\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"ABCDEFGHIJKLMNOP\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": {
+          "label": "ABCDEFGHIJKLMNOP",
+          "color": "#16a34a",
+          "solid": "#12823b",
+          "side": "left"
+        }
+      },
+      {
+        "text": "{\"label\":\"ABCDEFGHIJKLMNOPQ\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"😀😀😀😀😀😀😀😀\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": {
+          "label": "😀😀😀😀😀😀😀😀",
+          "color": "#16a34a",
+          "solid": "#12823b",
+          "side": "left"
+        }
+      },
+      {
+        "text": "{\"label\":\"😀😀😀😀😀😀😀😀😀\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"😀😀😀😀😀😀😀ab\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": {
+          "label": "😀😀😀😀😀😀😀ab",
+          "color": "#16a34a",
+          "solid": "#12823b",
+          "side": "left"
+        }
+      },
+      {
+        "text": "{\"label\":\"😀😀😀😀😀😀😀abc\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": null
+      },
+      {
+        "text": "{\"label\":\"é日本語\",\"color\":\"#16a34a\",\"side\":\"left\"}",
+        "parsed": {
+          "label": "é日本語",
+          "color": "#16a34a",
+          "solid": "#12823b",
+          "side": "left"
+        }
+      },
+      {
+        "text": "{\"label\":\"Wide\",\"color\":\" #ABCDEF \",\"side\":\"off\"}",
+        "parsed": {
+          "label": "Wide",
+          "color": "#abcdef",
+          "solid": "#89a4bf",
+          "side": "off"
+        }
+      },
+      {
+        "text": "not json",
+        "parsed": null
+      },
+      {
+        "text": "null",
+        "parsed": null
+      },
+      {
+        "text": "[]",
+        "parsed": null
+      },
+      {
+        "text": "{}",
+        "parsed": null
+      }
+    ]
+  }
+}
