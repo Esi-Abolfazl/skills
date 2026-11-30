@@ -98,6 +98,23 @@ describe('details', () => {
       await pane.unmount()
     }
   })
+  test('every pane bar says what it shows and fits the slot (alt text, no fixed width)', async ($, on) => {
+    on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 1000, window: 10_000, percent: 10 }, cost: { usd: 1 },
+      rateLimits: [
+        { kind: 'five_hour', percentUsed: 20, resetsAt: new Date(NOW + 9_600_000).toISOString() },
+        { kind: 'seven_day', percentUsed: 80, resetsAt: new Date(NOW + 300_000_000).toISOString() },
+      ] } }) as never)
+    on('clock.now', () => ({ value: NOW }) as never)
+    const p = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...PANE } as never)
+    await p.resize({ columns: 60, rows: 1, in: 'open-limits' } as never)
+    await p.pointer({ type: 'up', x: 55, y: 0, button: 'left', in: 'open-limits' } as never)
+    await p.unmount()
+    const q = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...PANE } as never)
+    const bars = (await q.findAll({ type: 'Svg' } as never)) as unknown as { props: { alt: string; width?: number } }[]
+    expect(bars.map(b => b.props.alt)).toEqual(['Context 10% used', '5-hour 20% used', '7-day 80% used'])
+    for (const b of bars) expect(b.props.width).toBeUndefined()
+    await q.unmount()
+  })
   test('a header opens and closes its section', async ($, on) => {
     engine(on as never)
     // Anywhere on the header row, not only its title: the row is a Client that posts the toggle.

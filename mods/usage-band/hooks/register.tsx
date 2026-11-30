@@ -539,7 +539,7 @@ export const register: Register = (on, options) => {
     const barPx = Math.max(120, Math.floor((e.props.bodyColumns - 6) * 8.6))
 
     // A meter: coloured parts along one track, an optional amber line (auto-compact) and tick (the clock).
-    const bar = (key: string, parts: { n: number; color: string }[], total: number, marks: { at?: number; line?: number } = {}) => {
+    const bar = (key: string, alt: string, parts: { n: number; color: string }[], total: number, marks: { at?: number; line?: number } = {}) => {
       if (total <= 0) return null
       if (Svg) {
         let x = 0
@@ -553,8 +553,9 @@ export const register: Register = (on, options) => {
           })
           .join('')
         const at = (v?: number) => (v === undefined ? '' : `<rect x="${((v / 100) * barPx - 1).toFixed(1)}" y="0" width="2" height="10" rx="1" fill="${marks.line === v ? '#eaa75c' : '#ecebe6'}"/>`)
-        const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${barPx}" height="10" viewBox="0 0 ${barPx} 10"><defs><clipPath id="r"><rect y="2" width="${barPx}" height="6" rx="3"/></clipPath></defs><rect y="2" width="${barPx}" height="6" rx="3" fill="#8a8983" fill-opacity=".25"/><g clip-path="url(#r)">${segs}</g>${at(marks.line)}${at(marks.at)}</svg>`
-        return <Svg key={key} source={source} width={barPx} height={10} alt="" />
+        const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${barPx}" height="10" viewBox="0 0 ${barPx} 10" preserveAspectRatio="none"><defs><clipPath id="r"><rect y="2" width="${barPx}" height="6" rx="3"/></clipPath></defs><rect y="2" width="${barPx}" height="6" rx="3" fill="#8a8983" fill-opacity=".25"/><g clip-path="url(#r)">${segs}</g>${at(marks.line)}${at(marks.at)}</svg>`
+        // No width: the desktop fits the markup to the slot (barPx only sets the drawing's proportions).
+        return <Svg key={key} source={source} height={10} alt={alt} />
       }
       const cells = Math.max(10, e.props.bodyColumns - 6)
       return (
@@ -655,7 +656,7 @@ export const register: Register = (on, options) => {
           ? [note('empty', 'No usage in this period.')]
           : [
               headline('h', m.usd !== undefined ? `${usdText(m.usd)} estimate` : `${fmtTokens(m.tokens)} tokens`, `${m.sessions} ${m.sessions === 1 ? 'session' : 'sessions'}`),
-              bar('mb', m.lines.map((l, i) => ({ n: m.byCost ? (l.usd ?? 0) : l.tokens, color: color(i) })), m.byCost ? (m.usd ?? 0) : m.tokens),
+              bar('mb', m.byCost ? 'Cost by model' : 'Tokens by model', m.lines.map((l, i) => ({ n: m.byCost ? (l.usd ?? 0) : l.tokens, color: color(i) })), m.byCost ? (m.usd ?? 0) : m.tokens),
               ...m.lines.map((l, i) => item(l.model, join(fmtTokens(l.tokens), usdText(l.usd)), pct(l.share), { dot: color(i) })),
               note('basis', [m.byCost ? 'Share of estimated cost.' : 'Share of tokens.', 'Tokens include cache reads.', 'Estimated at API prices, not what a subscription pays.']),
               ...(m.unpriced > 0 ? [note('unpriced', `${m.unpriced} ${m.unpriced === 1 ? 'model has' : 'models have'} no price yet: counted in tokens only.`, true)] : []),
@@ -672,7 +673,7 @@ export const register: Register = (on, options) => {
         {s.scanError && <Text color="warning">Could not read the transcript: {s.scanError}</Text>}
         {card('context', 'Context', `${Math.round(c.pct)}% · ${fmtTokens(c.used)} / ${fmtTokens(c.max)}`, [
           headline('h', `${Math.round(c.pct)}% used`, `${fmtTokens(c.used)} / ${fmtTokens(c.max)}`),
-          bar('bar', live.length > 0 ? live.map((k, i) => ({ n: k.tokens, color: color(i) })) : [{ n: c.used, color: PALETTE[0]! }], c.max, { line: c.compactPct }),
+          bar('bar', `Context ${Math.round(c.pct)}% used`, live.length > 0 ? live.map((k, i) => ({ n: k.tokens, color: color(i) })) : [{ n: c.used, color: PALETTE[0]! }], c.max, { line: c.compactPct }),
           ...live.map((k, i) => item(k.name, fmtTokens(k.tokens), pct((k.tokens / c.max) * 100), { dot: color(i) })),
           ...(c.max > c.used ? [item('Free space', fmtTokens(c.max - c.used), pct(((c.max - c.used) / c.max) * 100), { dot: '#3a3a38' })] : []),
           ...deferred.map(k => item(k.name, fmtTokens(k.tokens), '—', { dot: '#5a5a57', dim: true })),
@@ -700,11 +701,11 @@ export const register: Register = (on, options) => {
                       const used = v.shares.reduce((n, x) => n + x.pct, 0)
                       const rest = Math.max(0, l.pct - used)
                       return [
-                        bar(`b-${l.kind}`, [...v.shares.map(x => ({ n: x.pct, color: FABLE })), { n: rest, color: meterColor(l.pct) }], 100, { at: l.mark }),
+                        bar(`b-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} ${Math.round(l.pct)}% used`, [...v.shares.map(x => ({ n: x.pct, color: FABLE })), { n: rest, color: meterColor(l.pct) }], 100, { at: l.mark }),
                         note(`s-${l.kind}`, `${v.shares.map(x => `${x.label} ${Math.round(x.pct)}%`).join(', ')} and other models ${Math.round(rest)}%.`),
                       ]
                     })()
-                  : [bar(`b-${l.kind}`, [{ n: l.pct, color: meterColor(l.pct) }], 100, { at: l.mark })]),
+                  : [bar(`b-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} ${Math.round(l.pct)}% used`, [{ n: l.pct, color: meterColor(l.pct) }], 100, { at: l.mark })]),
                 ...(l.fullIn !== undefined ? [note(`f-${l.kind}`, `Full in ~${fmtSpan(l.fullIn)}, before the reset.`, true)] : []),
               ]),
               ],
