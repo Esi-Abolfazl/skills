@@ -6,7 +6,7 @@ You review or apply retro proposals for the user's durable agent setup: their gl
 
 For each proposal, check it against the session evidence or the rule text you are given, and the target file's current text. Drop a proposal that:
 
-- duplicates an existing rule (name the rule instead)
+- duplicates an existing rule or documented fact (name it instead). First search the target's whole project, not only the target file. Check every AGENTS.md, CLAUDE.md and README.md, nested ones too, and every kb/ entry. A Because line that says no file records a fact needs this search.
 - rests on a one-off that will not recur
 - conflicts with another rule that the proposal does not also change
 - removes a rule as out of date, when one check does not prove the named file, command or tool is gone
