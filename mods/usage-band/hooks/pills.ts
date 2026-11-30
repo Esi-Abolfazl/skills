@@ -233,6 +233,8 @@ function style(): string {
 // colours (that mix reads as brown); it steps to amber, and only saturated colours blend.
 // Amber and red sit on level()'s thresholds, so a meter turns when its card's alert does.
 export const GREY = '#9a988f'
+// The per-model share (Fable) on the weekly bar: Lydra's dark-mode --sfab (Lydra src/tokens.css). Keep the two equal.
+export const FABLE = '#8a5cff'
 const STOPS: [number, [number, number, number]][] = [
   [WARN, [0xf5, 0xb5, 0x44]],
   [(WARN + HOT) / 2, [0xf2, 0x80, 0x3a]],

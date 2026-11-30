@@ -1314,6 +1314,9 @@
       "expect": 0
     }
   ],
+  "colors": {
+    "fable": "#8a5cff"
+  },
   "frames": {
     "palette": {
       "blue": "#2563eb",

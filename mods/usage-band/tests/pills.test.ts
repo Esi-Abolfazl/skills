@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { BAR, GAP, GREY, H, HOUR, PAD, bandSvg, bandText, bandWidth, fmtSpan, fmtTokens, level, meterColor, pillWidth, windowMark } from '../hooks/pills'
+import { BAR, FABLE, GAP, GREY, H, HOUR, PAD, bandSvg, bandText, bandWidth, fmtSpan, fmtTokens, level, meterColor, pillWidth, windowMark } from '../hooks/pills'
 import type { Pill } from '../hooks/pills'
 
 describe('pills', () => {
@@ -98,5 +98,13 @@ describe('pills', () => {
     const { source, width } = bandSvg([[...top], [...bottom]], 10)
     expect(width).toBe(pillWidth(meter))
     expect(source.split(`width="${pillWidth(meter)}" height="${H}"`).length - 1).toBe(4)
+  })
+})
+
+describe('Fable shade', () => {
+  // The mod harness loads no JSON, so this holds the fixture's colors.fable; Lydra's format.test.ts checks its
+  // tokens.css against the same fixture value.
+  test("matches Lydra's dark --sfab (fixture colors.fable)", () => {
+    expect(FABLE).toBe('#8a5cff')
   })
 })

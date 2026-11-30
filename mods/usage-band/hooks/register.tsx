@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { RateLimit, Stats } from '../types'
-import { bandSvg, bandText, bandWidth, fmtSpan, fmtTokens, meterColor, slotPx } from './pills'
+import { FABLE, bandSvg, bandText, bandWidth, fmtSpan, fmtTokens, meterColor, slotPx } from './pills'
 import { NO_SCAN, SCAN_AWK, SCAN_SH, parseScan } from './scan'
 import { isCode, isTestCommand, testOutcome } from './testrun'
 import { ACCENT } from './cells'
@@ -700,7 +700,7 @@ export const register: Register = (on, options) => {
                       const used = v.shares.reduce((n, x) => n + x.pct, 0)
                       const rest = Math.max(0, l.pct - used)
                       return [
-                        bar(`b-${l.kind}`, [...v.shares.map((x, i) => ({ n: x.pct, color: color(i + 1) })), { n: rest, color: meterColor(l.pct) }], 100, { at: l.mark }),
+                        bar(`b-${l.kind}`, [...v.shares.map(x => ({ n: x.pct, color: FABLE })), { n: rest, color: meterColor(l.pct) }], 100, { at: l.mark }),
                         note(`s-${l.kind}`, `${v.shares.map(x => `${x.label} ${Math.round(x.pct)}%`).join(', ')} and other models ${Math.round(rest)}%.`),
                       ]
                     })()
