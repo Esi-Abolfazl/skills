@@ -90,6 +90,11 @@ A field reading `(not set)` is asked on the next run.
 - For mixed use, prefer the balanced option: good at both beats great
   at one use and cheap at the other (e.g. one grinder that handles
   both 16g V60 and 8g espresso well beats a V60-only star).
+  A need the user names for the near future is mixed use too. Price
+  two paths: one product that covers both needs now, and the product
+  for today plus a second one bought later. Show the total cost of
+  each path. Never put the later need off by default. When one
+  product covers both for a small extra cost, lead with it.
 - **For someone else** (a friend, family): their use, constraints and
   dealbreakers come from the user; ask for the missing ones in one
   message. The profile's markets, destinations and store bans count
