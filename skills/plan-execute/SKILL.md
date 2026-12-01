@@ -166,9 +166,10 @@ line holds, invoke the board's `done <item>` job (`${CLAUDE_SKILL_DIR}/../produc
   rather than moving the file by hand: a stale board is recoverable, one with two writers is not.
 - If a `## Done when` line does not hold, the item stays open. Name that line, and do not invoke the job.
 
-**Out-of-scope finds.** A bug or debt found during execution that the plan does not cover goes
+**Out-of-scope finds.** A bug or debt found during execution in code this plan did not write goes
 to `.claude/handoffs/` through `plan-handoff` (`origin_plan:` set to the executing plan's path, the task named in Problem), never
 straight onto the board. The board's `promote` job is what turns a handoff into board work, and a human triggers it.
+Debt in code this plan wrote becomes a new task in this plan.
 
 Do not push or open a PR unless explicitly asked. When the human does ask for a PR, hand
 over to the project's own ship or PR flow when its instruction file names one (it is the only
