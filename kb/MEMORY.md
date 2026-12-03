@@ -10,6 +10,7 @@ What this repo has learned: the owner's answers, rules they set, and mistakes no
 ## Mistakes not to repeat
 - [Mod version in both files](mod-version-both-files.md) · plugin.json and hooks/version.ts, run tests/mod-version.sh
 - [Check CI after push](check-ci-after-push.md) · gh run list after every push to main
+- [No duplicate or shape tests](no-duplicate-or-shape-tests.md) · search the suite before you add a test
 
 ## Reference
 - [macOS runner queue timeout](macos-runner-queue-timeout.md) · 15m "not acquired by Runner" is GitHub, not code
