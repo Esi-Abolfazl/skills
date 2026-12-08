@@ -31,7 +31,7 @@ Match the request to one row, then read **exactly that one file** next, not the 
 ## Preconditions: verify once, up front
 
 1. Check the current branch (`git branch --show-current`). A routine works on its own branch, never the default branch, and a ship command usually refuses the default branch anyway. If on the default branch, create the routine's branch, or STOP and ask. Its name follows the Ship section's `branch-naming` in the instruction file (for example `<type>/<slug>` gives `refactor/<name>-<scope>`), else `routine/<name>-<scope>`.
-2. Check `git status`. Uncommitted work you did not do belongs to another session: surface it and ask. Never sweep unrelated changes into a routine's commits or ship.
+2. Check `git status`. Uncommitted work you did not do is not yours to commit: surface it and ask. Never sweep unrelated changes into a routine's commits or ship.
 3. Read the project's `AGENTS.md` or `CLAUDE.md`, and any list of things it says must not be done (a "do not do" file, an anti-goals list, a decision log). Anything it forbids is a hard STOP for any finding that would conflict, however small the diff.
 4. Read the scope's own card: the nearest `AGENTS.md`, module README or architecture note (for a backend module, the kernel or a frontend feature folder, its own file). Its "rules a compiler will not catch" section (or equivalent) is exactly the list of things that look like defects and are not.
 

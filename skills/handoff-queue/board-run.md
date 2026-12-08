@@ -11,7 +11,7 @@ An iteration id (`iN`). Empty: the **lowest open iteration** (the lowest `iN` fo
 ## Preconditions: verify once, up front
 
 1. `git branch --show-current`. Work on the default branch in the main checkout, or on a short branch in a worktree that lands by `git merge --ff-only`. Do not stop only because the branch is not the default.
-2. `git status`. Uncommitted work you did not do belongs to another session: surface it and ask before starting (owner present), or park the whole run with that line (owner away). Never sweep it into an item's commit.
+2. `git status`. Uncommitted work you did not do is not yours to commit: surface it and ask before starting (owner present), or park the whole run with that line (owner away). Never sweep it into an item's commit.
 3. `.pm/<iN>/README.md` exists. If not, stop and report.
 4. Read the board's roadmap and its do-not-do list (`.pm/ROADMAP.md`, `.pm/DO_NOT_DO.md`) once. Every item you touch respects both.
 5. The project's board check (its gate list says which) is green; with none, walk product-manager's board self-check (`board.md`) instead and say so. A board that already fails its own check is not a board you can trust to tell you what is done.
