@@ -1,16 +1,27 @@
-import type { ModelRow } from '../types'
+import type { ModelRow, WindowUse } from '../types'
 
 // Per-model usage across every session on the machine, read from every transcript under <config>/projects
 // (subagent transcripts included: they are most of the files and most of the other models).
 // State, in <config>/usage-band/models/:
 //   offsets  one line per transcript: path TAB bytes already read. A shrunk file starts over.
-//   ledger   one line per API message: id hour model session main|sub in out cacheRead cacheWrite.
+//   ledger   one line per API message: id time model session main|sub in out cacheRead cacheWrite. The time is
+//            YYYY-MM-DDTHH:MM:SS (UTC); rows written before 0.10.0 keep the hour alone.
+//   turns    one line per turn any window ran, main and subagent: session account start end (same time form),
+//            appended by each window's turn.complete hook. It is the only link from a ledger row to an account.
+//            The scan timer rotates it (PRUNE_TURNS_SH) to turns.1, both kept while a span in turns.1 ended within the last 8 days.
 // Rules an agent would break:
 //   1. A message counts ONCE, by its id, across all files. Streaming repeats a message over several lines and a resumed
 //      or copied session repeats it in another file: the ledger is keyed by id and the last line of an id wins.
 //      Never sum per file.
 //   2. Ledger rows are never deleted or rewritten because a transcript left the disk. Claude Code removes old
 //      transcripts after cleanupPeriodDays; the ledger is what keeps "All" longer than that.
+//   3. A ledger row gets an account only from a turn span of its own session that holds its time. A row with no span,
+//      spans of two accounts, or an hour-only time is untagged, and untagged is never given an account (no "last
+//      account", no nearest-turn guess): a window that holds one shows no session share.
+//   4. A session's share of a limit shows only when the window holds no untagged row. It is exact when its tagged use
+//      equals the account's tagged use; otherwise it is one priced estimate, never a range.
+//   5. "default" is the tag of a window with no account id: a stand-in, not an account. It is never the same account as
+//      a real id, so a row tagged one way against a query for the other counts as untagged.
 // shortcut: no pruning (about 100 bytes a message, 13 MB at 130k messages); prune rows older than a year when the ledger passes 100 MB.
 // shortcut: macOS stat (-f); the mod is built and tested on macOS only.
 
@@ -68,7 +79,7 @@ function proc(line,   pre, s, ts, id, m, u, i, o, r, w) {
   if (i + o + r + w == 0) return
   # The last line of an id wins (rule 1 above): streaming repeats a message with a growing output count.
   if (!(id in lh)) ls[id] = sess(path) SUBSEP (path ~ /\/subagents\// ? "sub" : "main")
-  lh[id] = substr(ts, 1, 13); lm[id] = m; li[id] = i; lo[id] = o; lr[id] = r; lw[id] = w
+  lh[id] = substr(ts, 1, 19); lm[id] = m; li[id] = i; lo[id] = o; lr[id] = r; lw[id] = w
 }
 function endfile() { if (have && cmpl) { proc(prev); used += length(prev) + 1 } have = 0; if (path != "") off[path] = base + used }
 BEGIN {
@@ -108,6 +119,80 @@ END { for (k in I) { split(k, a, SUBSEP); print "S", a[1], a[2], a[3], I[k], O[k
 // with its subagents: the parity check's input. It is not known whether the engine's cost counts subagents, so both are priced.
 export const MODELS_SESSION_AWK = String.raw`$4 == SID { k = $3; A[k] += $6; B[k] += $7; C[k] += $8; D[k] += $9; if ($5 == "main") { a[k] += $6; b[k] += $7; c[k] += $8; d[k] += $9 } }
 END { for (k in A) { print "S all all " k, A[k], B[k], C[k], D[k], 1; if (k in a) print "S all main " k, a[k], b[k], c[k], d[k], 1 } }`
+
+// $1 file, $2 one line. A single short write with O_APPEND (>>) lands whole, so windows sharing the file never interleave.
+export const APPEND_SH = 'mkdir -p "$(dirname "$1")" && printf \'%s\\n\' "$2" >> "$1"'
+export const isoSec = (ms: number) => new Date(ms).toISOString().slice(0, 19)
+export const turnLine = (session: string, account: string, end: number, durationMs: number) => `${session} ${account} ${isoSec(end - Math.max(0, durationMs))} ${isoSec(end)}`
+
+// One limit window's use by class and model (rules 3 and 4 above). -v SID ACC UPTO TURNS OLD (turns and turns.1), and LIM: per limit
+// "kind,start,prefix" joined by ";", start the window's first second, prefix the model ids it counts ("" for all).
+// A row's account: the one account whose spans of the row's session hold its time, 2 s slack each side. A tag of
+// "default" against a real ACC (or the reverse) is not a match and not another account: the row is untagged.
+// Classes: selfT (this session, ACC), selfU (this session, untagged), acctT (ACC, any session), otherU (other
+// sessions, untagged). Rows of another account count nowhere. Rows after UPTO (the scan's start) are left out:
+// files read after it may not be in the ledger yet.
+// Output: W kind class model in out cacheRead cacheWrite.
+export const WINDOW_AWK = String.raw`function secs(t,   y, m, mp, era, yoe, doe) {
+  y = substr(t, 1, 4) + 0; m = substr(t, 6, 2) + 0
+  if (m <= 2) y--
+  era = int(y / 400); yoe = y - era * 400; mp = (m + 9) % 12
+  doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + int((153 * mp + 2) / 5) + substr(t, 9, 2) - 1
+  return (era * 146097 + doe - 719468) * 86400 + substr(t, 12, 2) * 3600 + substr(t, 15, 2) * 60 + substr(t, 18, 2)
+}
+function add(k, c,   key) { key = LK[k] SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9 }
+BEGIN {
+  nl = split(LIM, ls, ";")
+  for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; if (k == 1 || f[2] < MIN) MIN = f[2] }
+  nf = 2; fl[1] = OLD; fl[2] = TURNS
+  for (j = 1; j <= nf; j++) {
+    while ((getline rec < fl[j]) > 0) {
+      split(rec, f, " ")
+      if (length(f[3]) < 19 || length(f[4]) < 19) continue
+      n = ++ns[f[1]]; S0[f[1], n] = secs(f[3]) - 2; S1[f[1], n] = secs(f[4]) + 2; SA[f[1], n] = f[2]
+    }
+    close(fl[j])
+  }
+}
+nl > 0 && $2 >= MIN && $2 <= UPTO {
+  tag = ""
+  if (length($2) >= 19) {
+    x = secs($2)
+    for (i = 1; i <= ns[$4]; i++) if (x >= S0[$4, i] && x <= S1[$4, i]) { if (tag == "") tag = SA[$4, i]; else if (tag != SA[$4, i]) { tag = "?"; break } }
+    if (tag == "?") tag = ""
+  }
+  if (tag != "" && (tag == "default") != (ACC == "default")) tag = ""
+  if (tag != "" && tag != ACC) next
+  for (k = 1; k <= nl; k++) {
+    if ($2 < LS[k] || (LP[k] != "" && index($3, LP[k]) != 1)) continue
+    if (tag == ACC) { add(k, "acctT"); if ($4 == SID) add(k, "selfT") }
+    else add(k, $4 == SID ? "selfU" : "otherU")
+  }
+}
+END { for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key], O[key], R[key], Wr[key] } }`
+
+// $1 turns file, $2 cutoff (YYYY-MM-DDTHH:MM:SS), $3 size in bytes below which nothing is done. Rotation, never a
+// rewrite: windows append to the file by name without a lock, so the file is only ever renamed (atomic; the next append
+// creates a fresh one). turns.1 is deleted once no span in it ends at or after the cutoff; the rotation waits while it holds one.
+export const PRUNE_TURNS_SH = String.raw`f=$1 cut=$2 min=$3
+[ -f "$f" ] || exit 0
+[ "$(stat -f %z "$f")" -gt "$min" ] || exit 0
+if [ -f "$f.1" ]; then LC_ALL=C awk -v C="$cut" '$4 >= C { k = 1 } END { exit k }' "$f.1" && rm -f "$f.1"; fi
+[ -e "$f.1" ] || mv "$f" "$f.1"`
+export const TURNS_PRUNE_BYTES = 1_000_000
+export const TURNS_KEEP_MS = 8 * 86_400_000
+
+const CLASSES = ['selfT', 'selfU', 'acctT', 'otherU'] as const
+// keys: each kind's window key, so a kept result is never read against a later window.
+export function parseWindows(stdout: string, keys: Record<string, string>): WindowUse[] {
+  const rows: WindowUse[] = []
+  for (const line of stdout.split('\n')) {
+    const [tag, kind, cls, model, i, o, r, w] = line.trim().split(' ')
+    if (tag !== 'W' || kind === undefined || model === undefined || keys[kind] === undefined || !(CLASSES as readonly string[]).includes(cls ?? '')) continue
+    rows.push({ kind, key: keys[kind]!, cls: cls as WindowUse['cls'], model, input: Number(i) || 0, output: Number(o) || 0, cacheRead: Number(r) || 0, cacheWrite: Number(w) || 0 })
+  }
+  return rows
+}
 
 export const PERIODS = ['day', 'week', 'month', 'all'] as const
 export const SOURCES = ['all', 'main', 'sub'] as const

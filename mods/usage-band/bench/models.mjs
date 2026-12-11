@@ -94,4 +94,17 @@ const codes = await Promise.all([one(), one(), one()])
 rows = query()
 check('concurrent scans leave a consistent ledger', find(rows, 'all', 'all', 'claude-opus-5-5')?.output === 50 && codes.every(c => c === 0 || c === 3), codes)
 
+// the ledger keeps the second; the query sums hour rows (before 0.10.0) and second rows alike against hour cuts
+check('new ledger rows keep the time to the second', readFileSync(join(sd, 'ledger'), 'utf8').includes(' 2026-11-10T11:00:01 '))
+const mixed = join(work, 'mixed')
+writeFileSync(mixed, [
+  'm1 2026-11-09T11 claude-opus-5-5 s1 main 1 0 0 0', // hour row, the hour before the day cut
+  'm2 2026-11-09T11:59:59 claude-opus-5-5 s1 main 2 0 0 0', // second row, just before the cut
+  'm3 2026-11-09T12 claude-opus-5-5 s1 main 4 0 0 0', // hour row, the cut's own hour
+  'm4 2026-11-09T12:00:00 claude-opus-5-5 s1 main 8 0 0 0', // second row, on the cut
+  'm5 2026-11-10T12:10:00 claude-opus-5-5 s1 main 16 0 0 0',
+].join('\n') + '\n')
+const mq = parseQuery(execFileSync('awk', ['-v', 'D=2026-11-09T12', '-v', 'W=2026-11-03T12', '-v', 'M=2026-10-11T12', MODELS_QUERY_AWK, mixed]).toString())
+check('hour and second rows on both sides of a cut: day 4+8+16, week all', find(mq, 'day', 'all', 'claude-opus-5-5')?.input === 28 && find(mq, 'week', 'all', 'claude-opus-5-5')?.input === 31, mq)
+
 rmSync(work, { recursive: true })

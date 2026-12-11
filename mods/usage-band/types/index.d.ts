@@ -9,6 +9,10 @@ export type Scan = { agentMs: number; turns: number; tokens: Tokens; compactions
 export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string; ofWeekly?: number; label?: string }
 // One model's sums over a period and source, from the models ledger (hooks/models.ts); dollars are worked out when drawn.
 export type ModelRow = Tokens & { period: 'day' | 'week' | 'month' | 'all'; source: 'all' | 'main' | 'sub'; model: string; sessions: number }
+// One limit window's tokens for one model and class, from the window query (hooks/models.ts WINDOW_AWK); key is the
+// window's resetsAt to the minute. Classes: selfT this session tagged to this account, selfU this session untagged,
+// acctT any session tagged to this account, otherU other sessions untagged.
+export type WindowUse = Tokens & { kind: string; key: string; cls: 'selfT' | 'selfU' | 'acctT' | 'otherU'; model: string }
 export type Tests = { state: 'pass' | 'fail' | 'stale'; passed?: number; failed?: number }
 // maxTokens: the window /context measures against (the compaction window, which may be under the model's).
 // scanError: why the last transcript read failed, shown on the band instead of silent zeros.
@@ -31,6 +35,8 @@ export type Stats = {
   models?: ModelRow[]
   modelsError?: string
   modelsMore?: boolean
+  // This session's use in each of the account's limit windows, read once the models scan has caught up.
+  windows?: WindowUse[]
   // This session's tokens priced against the engine's cost, read after a turn's scan: stale when they disagree.
   parity?: { est: number; engine: number; stale: boolean }
   // The models card's filters.

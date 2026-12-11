@@ -30,6 +30,7 @@ export function segCells(s: Seg): number {
   if (s.kind === 'text') return [...s.s].length
   if (s.kind === 'bar') return s.w ?? BAR_CELLS
   if (s.kind === 'sep') return 1
+  if (s.kind === 'legend') return 1 + [...s.s].length
   return s.values.length
 }
 

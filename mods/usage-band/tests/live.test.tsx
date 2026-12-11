@@ -1,5 +1,8 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect, mock, test } from 'claude-code/testing'
 
+import { MODELS_SH, WINDOW_AWK } from '../hooks/models'
+import { brighter, meterColor } from '../hooks/pills'
+import { costOf } from '../hooks/prices'
 import { bandRows, cardX } from './drawn'
 
 const NOW = Date.parse('2026-10-16T12:00:00Z')
@@ -115,6 +118,24 @@ describe('details', () => {
     for (const b of bars) expect(b.props.width).toBeUndefined()
     await q.unmount()
   })
+  test('the Limits bars draw no session segment and no sentence without a real share', async ($, on) => {
+    on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 1000, window: 10_000, percent: 10 }, cost: { usd: 1 },
+      rateLimits: [
+        { kind: 'five_hour', percentUsed: 10, resetsAt: new Date(NOW + 9_600_000).toISOString() },
+        { kind: 'seven_day', percentUsed: 80, resetsAt: new Date(NOW + 300_000_000).toISOString() },
+      ] } }) as never)
+    on('clock.now', () => ({ value: NOW }) as never)
+    const p = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...PANE } as never)
+    await p.resize({ columns: 60, rows: 1, in: 'open-limits' } as never)
+    await p.pointer({ type: 'up', x: 55, y: 0, button: 'left', in: 'open-limits' } as never)
+    await p.unmount()
+    const q = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...PANE } as never)
+    const src = ((await q.findAll({ type: 'Svg' } as never)) as unknown as { props: { alt: string; source: string } }[]).filter(b => /used$/.test(b.props.alt) && !b.props.alt.startsWith('Context')).map(b => b.props.source)
+    expect(src.length).toBe(2)
+    for (const x of src) expect(x).not.toContain(brighter(meterColor(80)))
+    expect(await q.find({ type: 'Text', text: /This session used/ } as never)).toBeUndefined()
+    await q.unmount()
+  })
   test('a header opens and closes its section', async ($, on) => {
     engine(on as never)
     // Anywhere on the header row, not only its title: the row is a Client that posts the toggle.
@@ -168,3 +189,83 @@ describe('extra weekly limits', () => {
   })
 })
 
+// The share on its real data path: only process I/O, the engine's usage and the clock are mocked. The scan timer runs
+// the scan, the scan runs the window query, the query's output reaches the band and the pane.
+describe('session share, scan to screen', () => {
+  const done = { exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+  const MODEL = 'claude-opus-5-5'
+  const W = (kind: string, cls: string, output: number) => `W ${kind} ${cls} ${MODEL} 0 ${output} 0 0\n`
+  const run = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], extra: string, scanExit = 0) => {
+    const clock = mock.clock(on as never, { now: NOW })
+    const o = on as unknown as (ev: string, fn: (...a: never[]) => unknown) => void
+    const argvs: string[][] = []
+    o('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 1000, window: 10_000, percent: 10 }, cost: { usd: 1 }, rateLimits: [
+      { kind: 'five_hour', percentUsed: 14, resetsAt: new Date(NOW + 2 * 3_600_000 + 400).toISOString() },
+      { kind: 'seven_day', percentUsed: 30, resetsAt: new Date(NOW + 50 * 3_600_000 + 400).toISOString() },
+    ] } }))
+    o('session.turns', () => ({ value: 0 }))
+    o('session.id', () => ({ value: 'S' }))
+    o('command.register', () => ({ value: undefined }))
+    o('session.start', ((_$: unknown, e: unknown) => e) as never)
+    o('env.get', ((_$: unknown, e: { name: string }) => ({ value: e.name === 'CLAUDE_CODE_ACCOUNT_UUID' ? 'A' : e.name === 'HOME' ? '/home/me' : undefined })) as never)
+    o('process.run', ((_$: unknown, e: { argv: string[] }) => {
+      argvs.push([...e.argv])
+      const out = e.argv.includes(WINDOW_AWK) ? W('five_hour', 'selfT', 1000) + W('five_hour', 'acctT', 1000) + W('seven_day', 'selfT', 1000) + W('seven_day', 'acctT', 2000) + extra : ''
+      return { value: { ...done, exitCode: e.argv[2] === MODELS_SH ? scanExit : 0, stdout: e.argv[2] === MODELS_SH ? '' : out } }
+    }) as never)
+    await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true } as never)
+    await clock.advance(1)
+    for (let i = 0; i < 100 && !argvs.some(a => a.includes(WINDOW_AWK)); i++) await new Promise(r => setTimeout(r, 5))
+    await new Promise(r => setTimeout(r, 50))
+    // Open the Limits card, then read it on a fresh mount.
+    const p = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...PANE } as never)
+    await p.resize({ columns: 60, rows: 1, in: 'open-limits' } as never)
+    await p.pointer({ type: 'up', x: 55, y: 0, button: 'left', in: 'open-limits' } as never)
+    await p.unmount()
+    return argvs
+  }
+  const sources = async ($: Parameters<Parameters<typeof test>[1]>[0]) => {
+    const pane = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...PANE } as never)
+    const bars = (await pane.findAll({ type: 'Svg' } as never)) as unknown as { props: { alt: string; source: string } }[]
+    const sentence = async (re: RegExp) => (await pane.find({ type: 'Text', text: re } as never)) !== undefined
+    const any = await pane.find({ type: 'Text', text: /^This session used/ } as never)
+    const five = await sentence(/^This session used 14% of the 5-hour limit\.$/)
+    const seven = await sentence(new RegExp(`^This session used about ${Math.round((30 * costOf(MODEL, { input: 0, output: 1000, cacheRead: 0, cacheWrite: 0 })!) / costOf(MODEL, { input: 0, output: 2000, cacheRead: 0, cacheWrite: 0 })!)}% of the 7-day limit\\.$`))
+    const bar5 = bars.find(b => b.props.alt === '5-hour 14% used')?.props.source ?? ''
+    await pane.unmount()
+    const band = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...BAND } as never)
+    const drawn = ((await band.findAll({ type: 'Svg' } as never)) as unknown as { props: { source: string } }[]).map(b => b.props.source).join('')
+    await band.unmount()
+    return { any, five, seven, bar5, drawn }
+  }
+
+  test('the scan timer feeds the window query; the band and the pane show the share', async ($, on) => {
+    const argvs = await run($, on, '')
+    const q = argvs.find(a => a.includes(WINDOW_AWK))!
+    expect(q.slice(0, 3)).toEqual(['env', 'LC_ALL=C', 'awk'])
+    expect(q).toContain('SID=S')
+    expect(q).toContain('ACC=A')
+    expect(q).toContain('UPTO=2026-10-16T12:00:00')
+    expect(q).toContain('LIM=five_hour,2026-10-16T09:00:00,;seven_day,2026-10-11T14:00:00,')
+    const x = await sources($)
+    expect(x.five).toBe(true)
+    expect(x.seven).toBe(true)
+    expect(x.bar5).toContain(`fill="${brighter(meterColor(14))}"`)
+    expect(x.drawn).toContain('class="share"')
+    expect(x.drawn).toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">14%</)
+  })
+
+  test('another session\'s untagged use hides every share', async ($, on) => {
+    const argvs = await run($, on, W('five_hour', 'otherU', 5) + W('seven_day', 'otherU', 5))
+    expect(argvs.some(a => a.includes(WINDOW_AWK))).toBe(true)
+    const x = await sources($)
+    expect(x.any).toBeUndefined()
+    expect(x.drawn).not.toContain('class="share"')
+  })
+
+  test('a scan that another run locked out (exit 3) runs no window query', async ($, on) => {
+    const argvs = await run($, on, '', 3)
+    expect(argvs.some(a => a[2] === MODELS_SH)).toBe(true)
+    expect(argvs.some(a => a.includes(WINDOW_AWK))).toBe(false)
+  })
+})

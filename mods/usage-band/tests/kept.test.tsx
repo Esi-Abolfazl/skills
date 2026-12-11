@@ -84,7 +84,7 @@ describe('kept limits', () => {
     on('process.run', (_$, e) => {
       const a = e.argv
       if (a[0] === 'cat') return { value: { exitCode: a[1] === FILE ? 0 : 1, stdout: a[1] === FILE ? old : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-      if (a[0] === '/bin/sh' && String(a[4]).includes('/usage-band/')) writes.push(String(a[4]))
+      if (a[0] === '/bin/sh' && String(a[4]).includes('/usage-band/limits')) writes.push(String(a[4]))
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     })
     on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 0, window: 1_000_000, percent: 0 }, rateLimits, cost: { usd: 1 } } }))

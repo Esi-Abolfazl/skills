@@ -2,16 +2,16 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { RateLimit, Stats } from '../types'
-import { FABLE, bandSvg, bandText, bandWidth, fmtSpan, fmtTokens, meterColor, slotPx } from './pills'
+import { FABLE, bandSvg, brighter, bandText, bandWidth, fmtSpan, fmtTokens, meterColor, slotPx } from './pills'
 import { NO_SCAN, SCAN_AWK, SCAN_SH, parseScan } from './scan'
 import { isCode, isTestCommand, testOutcome } from './testrun'
 import { ACCENT } from './cells'
 import { PANEL_PAD, SLOT_UNDER, STRIP_PX, FRAME_USAGE, lookOf, panelSvg, parseFrameArgs, parseFrameFile, pickWithLabel } from './account'
 import type { Frames } from './account'
 import { VERSION } from './version'
-import { MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, SOURCES, parseQuery, windowStarts } from './models'
+import { APPEND_SH, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_TURNS_SH, SOURCES, TURNS_KEEP_MS, TURNS_PRUNE_BYTES, WINDOW_AWK, isoSec, parseQuery, parseWindows, turnLine, windowStarts } from './models'
 import { costOf, stale as pricesStale } from './prices'
-import { buildModels, buildView, layouts, polledFresh, windowLabel } from './view'
+import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, windowLabel, windowSpec } from './view'
 
 type ClientEl = (p: { key: string; module: string; props: unknown; width: string; height?: string }) => never
 type SvgEl = (p: { source: string; width: number; height: number; alt: string }) => never
@@ -238,10 +238,10 @@ async function scanModels($: EngineInterface, parity = false) {
   scanning = true
   parityWanted ||= parity
   try {
-    const base = await configDir($)
-    const dir = `${base}/usage-band/models`
+    const dir = await modelsDir($)
     for (let run = 0; run < SCAN_RUNS; run++) {
-      const r = await $.process.run(['/bin/sh', '-c', MODELS_SH, 'sh', `${base}/projects`, dir, MODELS_AWK, String(SCAN_BYTES)], { timeoutMs: 120_000 })
+      const started = await $.clock.now()
+      const r = await $.process.run(['/bin/sh', '-c', MODELS_SH, 'sh', `${await configDir($)}/projects`, dir, MODELS_AWK, String(SCAN_BYTES)], { timeoutMs: 120_000 })
       // 3: another session holds the lock; its ledger is read below all the same.
       if (r.exitCode !== 0 && r.exitCode !== 3) throw new Error(`models scan exited ${r.exitCode}: ${r.stderr.slice(0, 120)}`)
       const now = await $.clock.now()
@@ -251,17 +251,38 @@ async function scanModels($: EngineInterface, parity = false) {
       const more = r.exitCode === 0 && r.stdout.includes('more')
       const check = parityWanted && !more ? await sessionParity($, dir) : undefined
       if (check !== undefined) parityWanted = false
+      // Only after a scan that read everything: a locked-out or partial one leaves the ledger behind, so the old windows stay.
+      const win = r.exitCode === 0 && !more ? await sessionWindows($, dir, started) : undefined
       // An idle run that finds the same figures redraws nothing.
-      const key = `${q.stdout}|${more}`
-      if (key !== lastQuery || check !== undefined) await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: more, modelsError: undefined, ...(check !== undefined ? { parity: check } : {}) }))
+      const key = `${q.stdout}|${more}|${JSON.stringify(win)}`
+      if (key !== lastQuery || check !== undefined)
+        await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: more, modelsError: undefined, ...(check !== undefined ? { parity: check } : {}), ...(win !== undefined ? { windows: win } : {}) }))
       lastQuery = key
       if (!more) break
     }
+    await pruneTurns($, dir)
   } catch (err) {
     await update($, stats, s => ({ ...EMPTY, ...s, modelsError: String(err).slice(0, 160) }))
   } finally {
     scanning = false
   }
+}
+// Rotates the turns file to turns.1 past the size limit, keeping 8 days (the 7-day window plus a day), from the scan timer.
+const pruneTurns = async ($: EngineInterface, dir: string) => {
+  const cut = isoSec((await $.clock.now()) - TURNS_KEEP_MS)
+  const r = await $.process.run(['/bin/sh', '-c', PRUNE_TURNS_SH, 'sh', `${dir}/turns`, cut, String(TURNS_PRUNE_BYTES)])
+  if (r.exitCode !== 0) throw new Error(`turns prune exited ${r.exitCode}`)
+}
+// This session's use in each of the account's current limit windows (WINDOW_AWK). end: the scan's start time.
+// A failed query is [], not "unchanged": a share from an older reading must not stay on screen.
+async function sessionWindows($: EngineInterface, dir: string, end: number) {
+  const usage = await $.session.usage().catch(() => undefined)
+  if (usage === undefined) return []
+  const now = await $.clock.now()
+  const { lim, keys } = windowSpec(liveLimits(await load($), usage, now).limits)
+  if (lim === '') return []
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `TURNS=${dir}/turns`, '-v', `OLD=${dir}/turns.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger`])
+  return q.exitCode === 0 ? parseWindows(q.stdout, keys) : []
 }
 // This session's priced ledger rows against the engine's own cost: a gap means the price table is stale (or a model is unpriced).
 async function sessionParity($: EngineInterface, dir: string) {
@@ -274,6 +295,20 @@ async function sessionParity($: EngineInterface, dir: string) {
   const [main, all] = [price('main'), price('all')]
   // Stale only when neither reading matches: the engine's cost may or may not include subagents.
   return { est: all, engine, stale: pricesStale(main, engine) && pricesStale(all, engine) }
+}
+
+// Appended, never read-modify-written: every window on the machine writes the same file ($.fs has no append).
+const appendLine = async ($: EngineInterface, file: string, line: string) => {
+  await $.process.run(['/bin/sh', '-c', APPEND_SH, 'sh', file, line])
+}
+// A window with no account id tags its turns "default": a stand-in, not an account (WINDOW_AWK rule 5).
+const accountTag = async ($: EngineInterface) => (await accountId($)) || 'default'
+const modelsDir = async ($: EngineInterface) => `${await configDir($)}/usage-band/models`
+async function logTurn($: EngineInterface, durationMs: number) {
+  const end = await $.clock.now()
+  const [sid, acc, dir] = [await $.session.id(), await accountTag($), await modelsDir($)]
+  const ms = Number.isFinite(durationMs) ? durationMs : 0
+  await appendLine($, `${dir}/turns`, turnLine(sid, acc, end, ms))
 }
 
 const fail = ($: EngineInterface, scanError: string) => update($, stats, s => ({ ...EMPTY, ...s, scanError }))
@@ -391,6 +426,8 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    // Before the subagent return below: a subagent's span is what ties its ledger rows to an account.
+    await logTurn($, e.durationMs).catch(() => undefined)
     if (e.agentId !== undefined) return done
     const usage = await $.session.usage().catch(() => undefined)
     // The polled figure is the account's; the reply's only fills in when polling is down. A fetch has no timeout, so it runs from a timer.
@@ -537,6 +574,21 @@ export const register: Register = (on, options) => {
     const pct = (n: number) => `${n.toFixed(1).replace(/\.0$/, '')}%`
     // shortcut: the same cell-to-pixel factor as the band; measure again if the desktop changes its font.
     const barPx = Math.max(120, Math.floor((e.props.bodyColumns - 6) * 8.6))
+
+    // This session's share as the fill's last part, in brighter(color); it takes its points from the fill's right end.
+    // Accepted: in the 7-day bar the segment can cover the Fable part too, when the share exceeds the rest part.
+    const withSession = (parts: { n: number; color: string }[], share: number | undefined, color: string) => {
+      const fill = parts.reduce((n, p) => n + p.n, 0)
+      const sh = Math.min(share ?? 0, fill)
+      if (sh <= 0) return parts
+      let left = sh
+      const out = [...parts].reverse().map(p => {
+        const take = Math.min(left, p.n)
+        left -= take
+        return { ...p, n: p.n - take }
+      })
+      return [...out.reverse(), { n: sh, color: brighter(color) }]
+    }
 
     // A meter: coloured parts along one track, an optional amber line (auto-compact) and tick (the clock).
     const bar = (key: string, alt: string, parts: { n: number; color: string }[], total: number, marks: { at?: number; line?: number } = {}) => {
@@ -694,20 +746,23 @@ export const register: Register = (on, options) => {
             ? [note('none', 'No reading yet.')]
             : [
                 ...(limits.some(l => l.stale) ? [note('stale', 'Last seen in an earlier session: no reply here yet.')] : []),
-                ...limits.flatMap(l => [
+                ...limits.flatMap(l => {
+                const sess = l.session?.pct
+                return [
                 headline(`h-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} · ${Math.round(l.pct)}% used`, l.left !== undefined ? `resets in ${fmtSpan(l.left)}` : ''),
                 ...(l.kind === 'seven_day' && v.shares.length > 0
                   ? (() => {
                       const used = v.shares.reduce((n, x) => n + x.pct, 0)
                       const rest = Math.max(0, l.pct - used)
                       return [
-                        bar(`b-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} ${Math.round(l.pct)}% used`, [...v.shares.map(x => ({ n: x.pct, color: FABLE })), { n: rest, color: meterColor(l.pct) }], 100, { at: l.mark }),
+                        bar(`b-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} ${Math.round(l.pct)}% used`, withSession([...v.shares.map(x => ({ n: x.pct, color: FABLE })), { n: rest, color: meterColor(l.pct) }], sess, meterColor(l.pct)), 100, { at: l.mark }),
                         note(`s-${l.kind}`, `${v.shares.map(x => `${x.label} ${Math.round(x.pct)}%`).join(', ')} and other models ${Math.round(rest)}%.`),
                       ]
                     })()
-                  : [bar(`b-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} ${Math.round(l.pct)}% used`, [{ n: l.pct, color: meterColor(l.pct) }], 100, { at: l.mark })]),
+                  : [bar(`b-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} ${Math.round(l.pct)}% used`, withSession([{ n: l.pct, color: meterColor(l.pct) }], sess, meterColor(l.pct)), 100, { at: l.mark })]),
+                ...(l.session ? [note(`m-${l.kind}`, shareSentence(l.session, windowLabel(l.kind, 'long', l.label)))] : []),
                 ...(l.fullIn !== undefined ? [note(`f-${l.kind}`, `Full in ~${fmtSpan(l.fullIn)}, before the reset.`, true)] : []),
-              ]),
+              ]}),
               ],
         )}
         {card('tokens', 'Tokens', join(`in ${fmtTokens(t.input + t.cacheWrite)}`, `out ${fmtTokens(t.output)}`), [

@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { Stats } from '../types'
-import { HOUR, bandWidth } from '../hooks/pills'
+import type { Stats, WindowUse } from '../types'
+import { HOUR, bandText, bandWidth, pillWidth } from '../hooks/pills'
 import { isCode, isTestCommand, testOutcome } from '../hooks/testrun'
-import { buildView, cacheRate, layouts, readContext, readLimit, windowLabel } from '../hooks/view'
+import { buildView, cacheRate, layouts, limitPill, readContext, readLimit, sessionShare, shareFigure, shareSentence, windowKey, windowLabel, windowSpec } from '../hooks/view'
 import { NO_SCAN } from '../hooks/scan'
 
 const NOW = Date.parse('2026-10-16T12:00:00Z')
@@ -114,5 +114,105 @@ describe('testrun', () => {
     expect(testOutcome(true, 'boom').state).toBe('fail')
     expect(isCode('/a/b.tsx')).toBe(true)
     expect(isCode('/a/README.md')).toBe(false)
+  })
+})
+
+const use = (cls: WindowUse['cls'], output: number, model = 'claude-opus-5-5', kind = 'five_hour', key = 'k'): WindowUse => ({ kind, key, cls, model, input: 0, output, cacheRead: 0, cacheWrite: 0 })
+
+describe('this session\'s share of a limit', () => {
+  test('alone in the window with nothing untagged: exact, the bar\'s own percent', () => {
+    const s = sessionShare(14, [use('selfT', 100), use('acctT', 100)])!
+    expect(s).toEqual({ pct: 14, exact: true })
+    expect(shareFigure(s, 'legend')).toBe('14%')
+  })
+  test('shared with another session: one estimate, split by price', () => {
+    const s = sessionShare(18, [use('selfT', 100), use('acctT', 200)])!
+    expect(s.exact).toBe(false)
+    expect(s.pct).toBe(9)
+    expect(shareFigure(s, 'legend')).toBe('≈9%')
+  })
+  test('any untagged use hides the share, this session\'s or another\'s', () => {
+    expect(sessionShare(12, [use('selfT', 100), use('acctT', 100), use('selfU', 1)])).toBeUndefined()
+    expect(sessionShare(12, [use('selfT', 100), use('acctT', 200), use('otherU', 1)])).toBeUndefined()
+  })
+  test('price weighs the models: a Haiku-heavy other session counts for little', () => {
+    const s = sessionShare(10, [use('selfT', 1000), use('acctT', 1000), use('acctT', 1000, 'claude-haiku-5-5')])!
+    expect(Math.round(s.pct)).toBe(10)
+    expect(s.exact).toBe(false)
+  })
+  test('the figure in both forms: one point, an estimate, under half a point', () => {
+    expect(shareFigure({ pct: 1, exact: true }, 'legend')).toBe('1%')
+    expect(shareFigure({ pct: 1.2, exact: false }, 'legend')).toBe('≈1%')
+    expect(shareFigure({ pct: 1.2, exact: false }, 'words')).toBe('about 1%')
+    expect(shareFigure({ pct: 0.4, exact: false }, 'legend')).toBe('<1%')
+    expect(shareFigure({ pct: 0.4, exact: false }, 'words')).toBe('less than 1%')
+  })
+  test('no priced use of this session in the window: no share', () => {
+    expect(sessionShare(5, [use('selfT', 0), use('acctT', 100)])).toBeUndefined()
+  })
+  test('no line: no use on the account, or a model with no price in a split', () => {
+    expect(sessionShare(5, [])).toBeUndefined()
+    expect(sessionShare(5, [use('otherU', 100)])).toBeUndefined()
+    expect(sessionShare(5, [use('selfT', 100), use('acctT', 100), use('acctT', 50, 'claude-unknown-9')])).toBeUndefined()
+  })
+  test('a resetsAt that moves by microseconds is one window', () => {
+    expect(windowKey('2026-10-16T13:20:00.823456Z')).toBe(windowKey('2026-10-16T13:19:59.991Z'))
+    const spec = windowSpec([
+      { kind: 'five_hour', percentUsed: 1, resetsAt: '2026-10-16T13:20:00.823456Z' },
+      { kind: 'seven_day_fable', percentUsed: 1, resetsAt: '2026-10-20T13:00:00.1Z' },
+      { kind: 'seven_day_other', percentUsed: 1, resetsAt: '2026-10-20T13:00:00Z' },
+      { kind: 'seven_day', percentUsed: 1 },
+    ])
+    expect(spec.lim).toBe('five_hour,2026-10-16T08:20:00,;seven_day_fable,2026-10-13T13:00:00,claude-fable-')
+    expect(spec.keys).toEqual({ five_hour: '2026-10-16T13:20', seven_day_fable: '2026-10-20T13:00' })
+  })
+  test('the view puts it on the limit, only for the current window and once the scan caught up', () => {
+    const resetsAt = new Date(NOW + 2 * HOUR + 400).toISOString()
+    const u = usage({ rateLimits: [{ kind: 'five_hour', percentUsed: 14, resetsAt }, { kind: 'seven_day', percentUsed: 30, resetsAt: new Date(NOW + 50 * HOUR).toISOString() }] })
+    const key = windowKey(new Date(NOW + 2 * HOUR).toISOString())
+    const windows = [use('selfT', 100, 'claude-opus-5-5', 'five_hour', key), use('acctT', 100, 'claude-opus-5-5', 'five_hour', key)]
+    const v = buildView({ ...base, windows }, u, NOW)
+    expect(v.limits[0]!.session).toEqual({ pct: 14, exact: true })
+    expect(v.limits[1]!.session).toBeUndefined()
+    expect(buildView({ ...base, windows, modelsMore: true }, u, NOW).limits[0]!.session).toBeUndefined()
+    const old = windows.map(w => ({ ...w, key: '2026-10-16T09:00' }))
+    expect(buildView({ ...base, windows: old }, u, NOW).limits[0]!.session).toBeUndefined()
+    const bar = (p?: { segs: { kind: string; share?: number }[] }) => p?.segs.find(x => x.kind === 'bar')?.share
+    expect(bar(limitPill(v.limits[0], 2))).toBe(14)
+    expect(bar(limitPill(v.limits[1], 2))).toBeUndefined()
+    expect(limitPill(v.limits[0], 2)!.title).toContain('This session: 14% of the limit')
+  })
+})
+
+describe('band legend', () => {
+  const l = { kind: 'five_hour', pct: 46 }
+  const legend = (s: { pct: number; exact: boolean } | undefined) => limitPill({ ...l, session: s }, 2)!.segs.find(x => x.kind === 'legend') as { s: string } | undefined
+  test('figure text: exact, estimate, under half a point; none without a share', () => {
+    expect(legend({ pct: 14, exact: true })?.s).toBe('14%')
+    expect(legend({ pct: 9, exact: false })?.s).toBe('≈9%')
+    expect(legend({ pct: 0.4, exact: false })?.s).toBe('<1%')
+    expect(legend(undefined)).toBeUndefined()
+  })
+  test('the pill widens by the legend', () => {
+    const on = limitPill({ ...l, session: { pct: 14, exact: true } }, 2)!
+    const off = limitPill({ ...l }, 2)!
+    expect(pillWidth(on) - pillWidth(off)).toBeGreaterThan(9 + 3 + 5)
+    expect(bandText([on])).toContain('■14%')
+  })
+})
+
+describe('band segment', () => {
+  const l = { kind: 'seven_day', pct: 30 }
+  test('no segment without a real share; the title names it', () => {
+    expect(limitPill({ ...l }, 2)!.segs.some(x => x.kind === 'legend')).toBe(false)
+    expect(limitPill({ ...l, session: { pct: 3, exact: false } }, 2)!.title).toContain('about 3%')
+  })
+})
+
+describe('share sentence', () => {
+  test('reads as a percent of the named limit', () => {
+    expect(shareSentence({ pct: 14, exact: true }, '5-hour')).toBe('This session used 14% of the 5-hour limit.')
+    expect(shareSentence({ pct: 8.6, exact: false }, '7-day')).toBe('This session used about 9% of the 7-day limit.')
+    expect(shareSentence({ pct: 0.2, exact: false }, 'Fable 7-day')).toBe('This session used less than 1% of the Fable 7-day limit.')
   })
 })

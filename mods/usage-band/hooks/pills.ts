@@ -6,8 +6,11 @@ export type Seg =
   | { kind: 'icon'; name: keyof typeof ICONS; dim?: boolean }
   | { kind: 'text'; s: string; bold?: boolean; dim?: boolean; warn?: boolean }
   // mark: the clock's tick, 0 to 100 along the bar.
-  | { kind: 'bar'; pct: number; mark?: number; w?: number }
+  // share: this session's part of the limit, in percent points: the fill's right end, brighter.
+  | { kind: 'bar'; pct: number; mark?: number; w?: number; share?: number }
   | { kind: 'sep' }
+  // legend: a swatch in the bar's session colour and the session's figure; pct is the bar's, which sets the colour.
+  | { kind: 'legend'; s: string; pct: number }
   // spark: recent values as small bars, scaled to the largest.
   | { kind: 'spark'; values: number[] }
 // glyph stands in for the icon where only text draws (the terminal); alert tints the pill;
@@ -84,6 +87,8 @@ export const PAD = 9 // px of inset inside a card, each side: tight enough for t
 export const GAP = 6 // between pills
 const SEG = 5 // between the parts of one pill
 const ICON = 15
+const SWATCH = 9 // about the text's x-height
+const SWATCH_GAP = 3
 export const BAR = 46
 const RADIUS = 8 // a card's corners: squared off, matching the panel around the band
 // An icon-led line starts this much left, so its icon and dot share the rounded end's centre.
@@ -96,6 +101,7 @@ function segWidth(s: Seg): number {
   if (s.kind === 'icon') return ICON
   if (s.kind === 'bar') return s.w ?? BAR
   if (s.kind === 'sep') return 1
+  if (s.kind === 'legend') return SWATCH + SWATCH_GAP + s.s.length * CHAR
   if (s.kind === 'spark') return Math.max(0, s.values.length * 5 - 2)
   return s.s.length * CHAR
 }
@@ -161,6 +167,10 @@ function drawLine(segs: Seg[], left: number, mid: number): string {
       out += `<g class="ic${s.dim ? ' dim' : ''}" transform="translate(${cx} ${mid - ICON / 2}) scale(${ICON / 24})">${ICONS[s.name]}</g>`
     } else if (s.kind === 'text') {
       out += `<text class="${s.warn ? 'w' : s.bold ? 'b' : s.dim ? 'd' : 't'}" x="${cx}" y="${mid + 4}">${esc(s.s)}</text>`
+    } else if (s.kind === 'legend') {
+      const c = brighter(meterColor(s.pct))
+      out += `<rect class="share" fill="${c}" x="${cx}" y="${mid - SWATCH / 2}" width="${SWATCH}" height="${SWATCH}" rx="2"/>`
+      out += `<text class="t" style="fill:${c}" x="${cx + SWATCH + SWATCH_GAP}" y="${mid + 4}">${esc(s.s)}</text>`
     } else if (s.kind === 'spark') {
       const top = Math.max(...s.values, 0)
       s.values.forEach((v, k) => {
@@ -174,7 +184,7 @@ function drawLine(segs: Seg[], left: number, mid: number): string {
       const fill = (Math.min(100, Math.max(0, s.pct)) / 100) * bw
       const c = meterColor(s.pct)
       const id = `m${Math.round(cx)}-${Math.round(mid)}`
-      out += drawFill(id, c, cx, mid, bw, fill)
+      out += drawFill(id, c, cx, mid, bw, fill, s.share)
       if (s.mark !== undefined) {
         const mx = cx + (s.mark / 100) * bw
         // A small dot above the bar in the bar's own colour, its neck flaring smoothly into the top edge.
@@ -197,7 +207,13 @@ const pin = (mx: number, t: number, r: number, up: number, n: number, f: number)
 }
 // A meter, barely raised: a groove in the meter's colour, faint and outlined so the room left shows,
 // shaded at its top; and a rod a touch lighter above than below. Reads as flat until looked at closely.
-function drawFill(id: string, c: string, x: number, mid: number, bw: number, fill: number): string {
+// The session segment's width: its share of the bar, never wider than the fill.
+export const shareWidth = (share: number | undefined, bw: number, fill: number) => (share === undefined ? 0 : Math.min(fill, Math.max(0, share / 100) * bw))
+
+// 45% toward white: lighter than the fill even on grey.
+export const brighter = (c: string) => hex([1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) * 0.55 + 255 * 0.45))
+
+function drawFill(id: string, c: string, x: number, mid: number, bw: number, fill: number, share?: number): string {
   const y = mid - 4
   const groove =
     `<linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".22"/><stop offset="1" stop-color="#000" stop-opacity=".04"/></linearGradient>` +
@@ -205,10 +221,18 @@ function drawFill(id: string, c: string, x: number, mid: number, bw: number, fil
     `<rect class="groove" fill="url(#${id}g)" x="${x}" y="${y}" width="${bw}" height="8" rx="4"/>`
   if (fill <= 0) return groove
   const w = Math.max(4, fill)
+  const sw = shareWidth(share, bw, w)
+  // The segment is clipped to the fill's own rounded rect, so its right end follows the fill's curve.
+  const seg =
+    sw > 0
+      ? `<clipPath id="${id}c"><rect x="${x}" y="${y}" width="${w}" height="8" rx="4"/></clipPath>` +
+        `<rect class="share" fill="${brighter(c)}" clip-path="url(#${id}c)" x="${x + w - sw}" y="${y}" width="${sw}" height="8"/>`
+      : ''
   return (
     groove +
     `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".14"/></linearGradient>` +
     `<rect fill="${c}" x="${x}" y="${y}" width="${w}" height="8" rx="4"/>` +
+    seg +
     `<rect fill="url(#${id})" x="${x}" y="${y}" width="${w}" height="8" rx="4"/>`
   )
 }
@@ -326,7 +350,7 @@ export function bandSvg(grids: Column[][], fill = 0): { source: string; width: n
 
 // One line of plain text for terminals.
 const segText = (s: Seg) =>
-  s.kind === 'text' ? s.s : s.kind === 'sep' ? '·' : s.kind === 'spark' ? '' : s.kind === 'bar' ? '▮'.repeat(Math.round(s.pct / 20)) + '▯'.repeat(5 - Math.round(s.pct / 20)) : ''
+  s.kind === 'text' ? s.s : s.kind === 'sep' ? '·' : s.kind === 'legend' ? `■${s.s}` : s.kind === 'spark' ? '' : s.kind === 'bar' ? '▮'.repeat(Math.round(s.pct / 20)) + '▯'.repeat(5 - Math.round(s.pct / 20)) : ''
 
 export const bandText = (pills: Pill[]) =>
   pills.map(p => [p.glyph, ...p.segs.map(segText)].filter(Boolean).join(' ')).join('   ')

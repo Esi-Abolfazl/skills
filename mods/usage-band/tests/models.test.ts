@@ -135,3 +135,23 @@ describe('scan timing', () => {
     expect(scanStarted).toBe(true)
   })
 })
+
+describe('turn log', () => {
+  test('each turn, main and subagent, appends its span; no account id writes default', async ($, on) => {
+    const o = on as unknown as (ev: string, fn: (...a: never[]) => unknown) => void
+    mock.clock(on as never, { now: NOW })
+    const lines: string[] = []
+    o('env.get', ((_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/home/me' : undefined })) as never)
+    o('session.id', () => ({ value: 'abc' }))
+    o('session.turns', () => ({ value: 1 }))
+    o('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 1, window: 10, percent: 0 }, rateLimits: [], cost: { usd: 1 } } }))
+    o('turn.complete', () => ({ text: '' }))
+    o('process.run', ((_$: unknown, e: { argv: string[] }) => {
+      if (e.argv[0] === '/bin/sh' && e.argv[4] === '/home/me/.claude/usage-band/models/turns') lines.push(e.argv[5]!)
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }) as never)
+    await $.turn.complete({ answer: '', durationMs: 5000, isAborted: false, turnId: 't1', reason: 'answer', agentId: 'agent-1' } as never)
+    await $.turn.complete({ answer: '', durationMs: 60_000, isAborted: false, turnId: 't2', reason: 'answer' } as never)
+    expect(lines).toEqual(['abc default 2026-11-10T11:59:55 2026-11-10T12:00:00', 'abc default 2026-11-10T11:59:00 2026-11-10T12:00:00'])
+  })
+})

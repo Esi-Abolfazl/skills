@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { BAR, FABLE, GAP, GREY, H, HOUR, PAD, bandSvg, bandText, bandWidth, fmtSpan, fmtTokens, level, meterColor, pillWidth, windowMark } from '../hooks/pills'
+import { BAR, FABLE, GAP, GREY, H, HOUR, PAD, bandSvg, bandText, bandWidth, brighter, fmtSpan, fmtTokens, level, meterColor, pillWidth, shareWidth, windowMark } from '../hooks/pills'
 import type { Pill } from '../hooks/pills'
 
 describe('pills', () => {
@@ -106,5 +106,20 @@ describe('Fable shade', () => {
   // tokens.css against the same fixture value.
   test("matches Lydra's dark --sfab (fixture colors.fable)", () => {
     expect(FABLE).toBe('#8a5cff')
+  })
+})
+
+describe('session segment', () => {
+  const pill = (share?: number): Pill => ({ tone: 'limit5h', glyph: '', title: 't', segs: [{ kind: 'bar', pct: 50, share }] })
+  test('width equals the share of the bar, capped by the fill', () => {
+    expect(Math.round(shareWidth(14, 100, 50))).toBe(14)
+    expect(shareWidth(80, 100, 50)).toBe(50)
+    expect(shareWidth(undefined, 100, 50)).toBe(0)
+  })
+  test('drawn only with a share, in a brighter shade of the fill', () => {
+    expect(bandSvg([[[pill(), undefined]]]).source).not.toContain('class="share"')
+    const src = bandSvg([[[pill(14), undefined]]]).source
+    expect(src).toContain(`class="share" fill="${brighter(meterColor(50))}"`)
+    expect(brighter('#9a988f')).not.toBe('#9a988f')
   })
 })
