@@ -25,13 +25,15 @@ Every retro looks in both places. The user does not need to ask for either.
 
 Session candidates come first. Cleanup candidates fill the slots that remain. If the user's request names a topic, look there first.
 
-A new rule goes into an existing rule or note when one covers the topic. Change that one. Do not add a second one beside it.
+A new rule goes into an existing rule or note when one covers the topic. Change that one. Do not add a second one beside it. The existing rule or note a new rule goes into is one that loads wherever the new rule applies. A same-topic note that loads in fewer places is merged into the wider one and removed.
 
 If nothing qualifies, end with "Retro: nothing worth changing." Never invent improvements to seem useful.
 
 ## 2. Find where each one lives
 
 The targets are the instruction files this agent loaded (global and project `AGENTS.md`, `CLAUDE.md` and the like), the user's skills, commands and memory notes. A file that says it is generated, or only imports or links another file, is not the target: follow it to its source and name that. The user's standing rules may name where their setup lives; use that.
+
+Pick the target by where the rule must load. A lesson that holds in any project goes in the global instruction file. A project's instruction file, kb or memory holds only rules about that project's own code, tools, devices or people. A user line that names a file ("put it in the kb") says the intent; still check that the file loads where the rule applies.
 
 ## 3. Review before showing
 
