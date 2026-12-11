@@ -178,7 +178,7 @@ Nothing to set up front. Paste a link — the skill resolves its own access, in 
 
 ## Retro
 
-Ask for a retro at the end of a session (`/retro` in Claude Code). The agent looks back for corrections you had to give twice and for friction. On the same pass, with no extra command, it checks the instruction files it loaded for rules that repeat each other, conflict, or name something that is gone. It proposes up to three changes to your rules, skills or commands, session findings first:
+Ask for a retro at the end of a session (`/retro` in Claude Code). The agent looks back for corrections you had to give twice and for friction. On the same pass, with no extra command, it checks the instruction files it loaded for rules that repeat each other, conflict, or name something that is gone. It proposes up to three changes to your rules, skills, commands or memory notes, session findings first:
 
 ```
 Proposal: what to add or change, in one line
@@ -203,7 +203,7 @@ Retro changes the file you maintain, never a generated copy. If your instruction
 
 ### The reviewer
 
-Before you see anything, a fresh subagent checks each proposal against the target file and drops the ones that repeat an existing rule, rest on a one-off, or contradict another rule. It turns a new rule into a change to an existing rule on the same topic, and it checks that a merge keeps every requirement of both rules. It also applies the ones you approve. Its instructions are [reviewer.md](skills/retro/reviewer.md). With no setup, the skill reviews with any fresh subagent and applies the approved change itself; an agent without subagents also runs the review checklist itself. In Claude Code, a dedicated agent pins the model and keeps your private notes out of the shared skill. Save it as `~/.claude/agents/retro-reviewer.md`:
+Before you see anything, a fresh subagent checks each proposal against the target file and drops the ones that repeat an existing rule, rest on a one-off, or contradict another rule. It turns a new rule into a change to an existing rule, skill text or memory note on the same topic, and it checks that a merge keeps every requirement of both rules. It also applies the ones you approve. Its instructions are [reviewer.md](skills/retro/reviewer.md). With no setup, the skill reviews with any fresh subagent and applies the approved change itself; an agent without subagents also runs the review checklist itself. In Claude Code, a dedicated agent pins the model and keeps your private notes out of the shared skill. Save it as `~/.claude/agents/retro-reviewer.md`:
 
 ```markdown
 ---

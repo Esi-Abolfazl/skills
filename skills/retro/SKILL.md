@@ -5,7 +5,7 @@ description: "Use when the user asks for a retro, retrospective or \"what should
 
 # Retro
 
-Review the session so far and propose at most three durable improvements to the user's agent setup: rules, skills, commands, docs. An improvement adds, changes, merges or removes. Proposes only. Nothing is applied without an explicit "yes" to a specific proposal.
+Review the session so far and propose at most three durable improvements to the user's agent setup: rules, skills, commands, docs, memory notes. An improvement adds, changes, merges or removes. Proposes only. Nothing is applied without an explicit "yes" to a specific proposal.
 
 ## 1. Find candidates
 
@@ -25,13 +25,13 @@ Every retro looks in both places. The user does not need to ask for either.
 
 Session candidates come first. Cleanup candidates fill the slots that remain. If the user's request names a topic, look there first.
 
-A new rule goes into an existing rule when one covers the topic. Change that rule. Do not add a second one beside it.
+A new rule goes into an existing rule or note when one covers the topic. Change that one. Do not add a second one beside it.
 
 If nothing qualifies, end with "Retro: nothing worth changing." Never invent improvements to seem useful.
 
 ## 2. Find where each one lives
 
-The targets are the instruction files this agent loaded (global and project `AGENTS.md`, `CLAUDE.md` and the like), the user's skills and commands. A file that says it is generated, or only imports or links another file, is not the target: follow it to its source and name that. The user's standing rules may name where their setup lives; use that.
+The targets are the instruction files this agent loaded (global and project `AGENTS.md`, `CLAUDE.md` and the like), the user's skills, commands and memory notes. A file that says it is generated, or only imports or links another file, is not the target: follow it to its source and name that. The user's standing rules may name where their setup lives; use that.
 
 ## 3. Review before showing
 
