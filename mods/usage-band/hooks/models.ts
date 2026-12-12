@@ -1,4 +1,4 @@
-import type { ModelRow, WindowUse } from '../types'
+import type { LocalStart, ModelRow, WindowUse } from '../types'
 
 // Per-model usage across every session on the machine, read from every transcript under <config>/projects
 // (subagent transcripts included: they are most of the files and most of the other models).
@@ -6,22 +6,34 @@ import type { ModelRow, WindowUse } from '../types'
 //   offsets  one line per transcript: path TAB bytes already read. A shrunk file starts over.
 //   ledger   one line per API message: id time model session main|sub in out cacheRead cacheWrite. The time is
 //            YYYY-MM-DDTHH:MM:SS (UTC); rows written before 0.10.0 keep the hour alone.
-//   turns    one line per turn any window ran, main and subagent: session account start end (same time form),
-//            appended by each window's turn.complete hook. It is the only link from a ledger row to an account.
-//            The scan timer rotates it (PRUNE_TURNS_SH) to turns.1, both kept while a span in turns.1 ended within the last 8 days.
+//   beats    one line per heartbeat: session account time (same time form). Each window appends one every minute
+//            while it works (main or subagent activity in the last 2 minutes), at each turn's start and at each turn's
+//            end. It is the only link from a ledger row to an account. The scan timer rotates it (PRUNE_LOG_SH) to
+//            beats.1, both kept while a beat in beats.1 is within the last 8 days.
+//   readings one line per polled limit reading that changed: account kind windowKey time percent (time as in beats;
+//            windowKey the limit's resetsAt to the minute, view.ts windowKey). Each window writes the first reading of
+//            a window and then only a changed percent. Rotated like beats.
 // Rules an agent would break:
 //   1. A message counts ONCE, by its id, across all files. Streaming repeats a message over several lines and a resumed
 //      or copied session repeats it in another file: the ledger is keyed by id and the last line of an id wins.
 //      Never sum per file.
 //   2. Ledger rows are never deleted or rewritten because a transcript left the disk. Claude Code removes old
 //      transcripts after cleanupPeriodDays; the ledger is what keeps "All" longer than that.
-//   3. A ledger row gets an account only from a turn span of its own session that holds its time. A row with no span,
-//      spans of two accounts, or an hour-only time is untagged, and untagged is never given an account (no "last
-//      account", no nearest-turn guess): a window that holds one shows no session share.
-//   4. A session's share of a limit shows only when the window holds no untagged row. It is exact when its tagged use
-//      equals the account's tagged use; otherwise it is one priced estimate, never a range.
+//   3. A ledger row of session S at time t gets account A only when S has a beat by A within 90 s of t and no beat by
+//      any other account in that range. A row with no beat there, beats of two accounts, or an hour-only time is
+//      untagged, and untagged is never given an account (no "last account", no nearest-beat guess).
+//   4. A session's share of a limit is exact when the window holds no untagged row and its tagged use equals the
+//      account's tagged use; with no untagged row and other sessions, one priced estimate. Untagged rows leave a priced
+//      range (view.ts sessionShare): below SHARE_RANGE_MAX points wide it shows as one estimate, its midpoint;
+//      wider, the share is hidden. Never a range on screen.
 //   5. "default" is the tag of a window with no account id: a stand-in, not an account. It is never the same account as
 //      a real id, so a row tagged one way against a query for the other counts as untagged.
+//   6. Use the ledger cannot see (claude.ai, the phone, another machine) raises the percent too, and the split would credit it
+//      to local sessions. Local use of a window starts at the earlier of its first local row of the account (tagged or
+//      untagged) and the account's first beat in it: a row's time is when its response ended, but the limit counts the
+//      request from its start, and a beat is written at turn start, before any request. A reading above 0 taken strictly
+//      before that start proves outside use: the share is hidden. No reading before it proves nothing (the share stays).
+//      Outside use after local use started is not seen.
 // shortcut: no pruning (about 100 bytes a message, 13 MB at 130k messages); prune rows older than a year when the ledger passes 100 MB.
 // shortcut: macOS stat (-f); the mod is built and tested on macOS only.
 
@@ -122,17 +134,26 @@ END { for (k in A) { print "S all all " k, A[k], B[k], C[k], D[k], 1; if (k in a
 
 // $1 file, $2 one line. A single short write with O_APPEND (>>) lands whole, so windows sharing the file never interleave.
 export const APPEND_SH = 'mkdir -p "$(dirname "$1")" && printf \'%s\\n\' "$2" >> "$1"'
+export const BEAT_MS = 60_000
+export const BEAT_SLACK_S = 90
 export const isoSec = (ms: number) => new Date(ms).toISOString().slice(0, 19)
-export const turnLine = (session: string, account: string, end: number, durationMs: number) => `${session} ${account} ${isoSec(end - Math.max(0, durationMs))} ${isoSec(end)}`
+export const beatLine = (session: string, account: string, at: number) => `${session} ${account} ${isoSec(at)}`
+export const readingLine = (account: string, kind: string, key: string, at: number, pct: number) => `${account} ${kind} ${key} ${isoSec(at)} ${pct}`
 
-// One limit window's use by class and model (rules 3 and 4 above). -v SID ACC UPTO TURNS OLD (turns and turns.1), and LIM: per limit
-// "kind,start,prefix" joined by ";", start the window's first second, prefix the model ids it counts ("" for all).
-// A row's account: the one account whose spans of the row's session hold its time, 2 s slack each side. A tag of
+// One limit window's use by class and model (rules 3, 4 and 6 above). -v SID ACC UPTO SLACK BEAT_S (BEAT_SLACK_S, BEAT_MS / 1000) BEATS BEATS1 (beats and beats.1), READS READS1
+// (readings and readings.1), and LIM: per limit "kind,start,prefix,key" joined by ";", start the window's first second, prefix
+// the model ids it counts ("" for all), key its windowKey.
+// A row's account: the one account with beats of the row's session within SLACK s of its time. Beats are indexed by
+// session and minute, so a row looks at the few minutes around it, never at every beat. A tag of
 // "default" against a real ACC (or the reverse) is not a match and not another account: the row is untagged.
 // Classes: selfT (this session, ACC), selfU (this session, untagged), acctT (ACC, any session), otherU (other
 // sessions, untagged). Rows of another account count nowhere. Rows after UPTO (the scan's start) are left out:
 // files read after it may not be in the ledger yet.
-// Output: W kind class model in out cacheRead cacheWrite.
+// BF (ACC's first beat in the window) counts from BEAT_S + SLACK before it: the turn.start beat precedes the request that
+// opens a window, and the window's start is rounded to the minute.
+// Output: W kind class model in out cacheRead cacheWrite. Per limit with a local row (ACC's or untagged, any session):
+// F kind firstLocalTime pctBefore. firstLocalTime is the earlier of that row and ACC's first beat in the window (rule 6);
+// pctBefore the highest reading of ACC for that kind and key taken strictly before it, "-" when there is none.
 export const WINDOW_AWK = String.raw`function secs(t,   y, m, mp, era, yoe, doe) {
   y = substr(t, 1, 4) + 0; m = substr(t, 6, 2) + 0
   if (m <= 2) y--
@@ -143,13 +164,16 @@ export const WINDOW_AWK = String.raw`function secs(t,   y, m, mp, era, yoe, doe)
 function add(k, c,   key) { key = LK[k] SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9 }
 BEGIN {
   nl = split(LIM, ls, ";")
-  for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; if (k == 1 || f[2] < MIN) MIN = f[2] }
-  nf = 2; fl[1] = OLD; fl[2] = TURNS
-  for (j = 1; j <= nf; j++) {
+  for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; KEY[k] = f[4]; if (k == 1 || f[2] < MIN) MIN = f[2] }
+  if (nl > 0) { lo = secs(MIN) - BEAT_S - SLACK; hi = secs(UPTO) + SLACK }
+  nf = 2; fl[1] = BEATS1; fl[2] = BEATS
+  for (j = 1; nl > 0 && j <= nf; j++) {
     while ((getline rec < fl[j]) > 0) {
-      split(rec, f, " ")
-      if (length(f[3]) < 19 || length(f[4]) < 19) continue
-      n = ++ns[f[1]]; S0[f[1], n] = secs(f[3]) - 2; S1[f[1], n] = secs(f[4]) + 2; SA[f[1], n] = f[2]
+      if (split(rec, f, " ") < 3 || length(f[3]) < 19) continue
+      t = secs(f[3])
+      if (t < lo || t > hi) continue
+      k = f[1] SUBSEP int(t / 60); B[k] = B[k] t " " f[2] " "
+      if (f[2] == ACC) for (k = 1; k <= nl; k++) if (t >= secs(LS[k]) - BEAT_S - SLACK && (!(k in BF) || t < BT[k])) { BF[k] = f[3]; BT[k] = t }
     }
     close(fl[j])
   }
@@ -158,29 +182,54 @@ nl > 0 && $2 >= MIN && $2 <= UPTO {
   tag = ""
   if (length($2) >= 19) {
     x = secs($2)
-    for (i = 1; i <= ns[$4]; i++) if (x >= S0[$4, i] && x <= S1[$4, i]) { if (tag == "") tag = SA[$4, i]; else if (tag != SA[$4, i]) { tag = "?"; break } }
+    for (b = int((x - SLACK) / 60); b <= int((x + SLACK) / 60) && tag != "?"; b++) {
+      k = $4 SUBSEP b
+      if (!(k in B)) continue
+      n = split(B[k], e, " ")
+      for (i = 1; i < n; i += 2) if (e[i] >= x - SLACK && e[i] <= x + SLACK) { if (tag == "") tag = e[i + 1]; else if (tag != e[i + 1]) { tag = "?"; break } }
+    }
     if (tag == "?") tag = ""
   }
   if (tag != "" && (tag == "default") != (ACC == "default")) tag = ""
   if (tag != "" && tag != ACC) next
   for (k = 1; k <= nl; k++) {
     if ($2 < LS[k] || (LP[k] != "" && index($3, LP[k]) != 1)) continue
+    if (!(k in FIRST) || $2 < FIRST[k]) FIRST[k] = $2
     if (tag == ACC) { add(k, "acctT"); if ($4 == SID) add(k, "selfT") }
     else add(k, $4 == SID ? "selfU" : "otherU")
   }
 }
-END { for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key], O[key], R[key], Wr[key] } }`
+END {
+  for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key], O[key], R[key], Wr[key] }
+  for (k = 1; k <= nl; k++) if ((k in FIRST) && (k in BF) && BF[k] < FIRST[k]) FIRST[k] = BF[k]
+  rf[1] = READS1; rf[2] = READS
+  for (j = 1; j <= 2; j++) {
+    if (rf[j] == "") continue
+    while ((getline rec < rf[j]) > 0) {
+      if (split(rec, f, " ") < 5 || f[1] != ACC) continue
+      for (k = 1; k <= nl; k++) if ((k in FIRST) && f[2] == LK[k] && f[3] == KEY[k] && f[4] < FIRST[k] && (!(k in PB) || f[5] + 0 > PB[k])) PB[k] = f[5] + 0
+    }
+    close(rf[j])
+  }
+  for (k = 1; k <= nl; k++) if (k in FIRST) print "F", LK[k], FIRST[k], (k in PB) ? PB[k] : "-"
+}`
 
-// $1 turns file, $2 cutoff (YYYY-MM-DDTHH:MM:SS), $3 size in bytes below which nothing is done. Rotation, never a
-// rewrite: windows append to the file by name without a lock, so the file is only ever renamed (atomic; the next append
-// creates a fresh one). turns.1 is deleted once no span in it ends at or after the cutoff; the rotation waits while it holds one.
-export const PRUNE_TURNS_SH = String.raw`f=$1 cut=$2 min=$3
+// $1 log file (beats, readings), $2 cutoff (YYYY-MM-DDTHH:MM:SS), $3 size in bytes below which nothing is done, $4 the field
+// holding a line's time. Rotation, never a rewrite: windows append to the file by name without a lock, so the file is only
+// ever hard-linked to $1.1 (ln fails if it exists, so racing rotations never overwrite) and unlinked; the next append creates a fresh one. $1.1 is deleted once no line in it is at or after the cutoff;
+// the rotation waits while it holds one.
+export const PRUNE_LOG_SH = String.raw`f=$1 cut=$2 min=$3 col=$4
 [ -f "$f" ] || exit 0
 [ "$(stat -f %z "$f")" -gt "$min" ] || exit 0
-if [ -f "$f.1" ]; then LC_ALL=C awk -v C="$cut" '$4 >= C { k = 1 } END { exit k }' "$f.1" && rm -f "$f.1"; fi
-[ -e "$f.1" ] || mv "$f" "$f.1"`
-export const TURNS_PRUNE_BYTES = 1_000_000
-export const TURNS_KEEP_MS = 8 * 86_400_000
+if [ -f "$f.1" ]; then LC_ALL=C awk -v C="$cut" -v N="$col" '$N >= C { k = 1 } END { exit k }' "$f.1" && rm -f "$f.1"; fi
+ln "$f" "$f.1" 2>/dev/null && rm -f "$f"
+exit 0`
+// $1 models dir, $2 minutes. Installed 0.10.0 windows write and read turns until they update, so a file goes only once
+// nothing has written it for that long.
+// shortcut: deletes the turn spans 0.10.0 wrote; drop it once no 0.10.0 install is left.
+export const PRUNE_TURNS_SH = String.raw`find "$1" -maxdepth 1 -type f \( -name turns -o -name turns.1 \) -mmin +"$2" -exec rm -f {} +`
+export const LOG_PRUNE_BYTES = 1_000_000
+export const LOG_KEEP_MS = 8 * 86_400_000
 
 const CLASSES = ['selfT', 'selfU', 'acctT', 'otherU'] as const
 // keys: each kind's window key, so a kept result is never read against a later window.
@@ -192,6 +241,17 @@ export function parseWindows(stdout: string, keys: Record<string, string>): Wind
     rows.push({ kind, key: keys[kind]!, cls: cls as WindowUse['cls'], model, input: Number(i) || 0, output: Number(o) || 0, cacheRead: Number(r) || 0, cacheWrite: Number(w) || 0 })
   }
   return rows
+}
+
+export function parseLocalStarts(stdout: string, keys: Record<string, string>): LocalStart[] {
+  const out: LocalStart[] = []
+  for (const line of stdout.split('\n')) {
+    const [tag, kind, first, pb] = line.trim().split(' ')
+    if (tag !== 'F' || kind === undefined || first === undefined || keys[kind] === undefined) continue
+    const pct = Number(pb)
+    out.push({ kind, key: keys[kind]!, firstLocal: first, ...(pb !== '-' && Number.isFinite(pct) ? { pctBefore: pct } : {}) })
+  }
+  return out
 }
 
 export const PERIODS = ['day', 'week', 'month', 'all'] as const

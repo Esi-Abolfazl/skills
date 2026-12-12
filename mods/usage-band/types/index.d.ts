@@ -13,6 +13,9 @@ export type ModelRow = Tokens & { period: 'day' | 'week' | 'month' | 'all'; sour
 // window's resetsAt to the minute. Classes: selfT this session tagged to this account, selfU this session untagged,
 // acctT any session tagged to this account, otherU other sessions untagged.
 export type WindowUse = Tokens & { kind: string; key: string; cls: 'selfT' | 'selfU' | 'acctT' | 'otherU'; model: string }
+// Rule 6 in hooks/models.ts, per limit window: the time of the account's first local ledger row and the highest polled
+// reading taken before it (absent when there was none).
+export type LocalStart = { kind: string; key: string; firstLocal: string; pctBefore?: number }
 export type Tests = { state: 'pass' | 'fail' | 'stale'; passed?: number; failed?: number }
 // maxTokens: the window /context measures against (the compaction window, which may be under the model's).
 // scanError: why the last transcript read failed, shown on the band instead of silent zeros.
@@ -37,6 +40,8 @@ export type Stats = {
   modelsMore?: boolean
   // This session's use in each of the account's limit windows, read once the models scan has caught up.
   windows?: WindowUse[]
+  // Read with windows: whether the limit had risen before this machine's first use in each window.
+  localStarts?: LocalStart[]
   // This session's tokens priced against the engine's cost, read after a turn's scan: stale when they disagree.
   parity?: { est: number; engine: number; stale: boolean }
   // The models card's filters.

@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import type { ModelRow } from '../types'
-import { hourOf, parseQuery, windowStarts } from '../hooks/models'
+import { APPEND_SH, hourOf, parseQuery, windowStarts } from '../hooks/models'
 import { costOf, stale } from '../hooks/prices'
 import { buildModels } from '../hooks/view'
 
@@ -136,22 +136,139 @@ describe('scan timing', () => {
   })
 })
 
-describe('turn log', () => {
-  test('each turn, main and subagent, appends its span; no account id writes default', async ($, on) => {
+describe('heartbeats', () => {
+  // Far from the other tests' clocks: the activity time is the module's own and outlives a test.
+  const T0 = Date.parse('2027-06-01T12:00:00Z')
+  const BEATS = '/home/me/.claude/usage-band/models/beats'
+  const setup = (on: unknown, account?: string) => {
     const o = on as unknown as (ev: string, fn: (...a: never[]) => unknown) => void
-    mock.clock(on as never, { now: NOW })
+    const clock = mock.clock(on as never, { now: T0 })
     const lines: string[] = []
-    o('env.get', ((_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/home/me' : undefined })) as never)
+    o('env.get', ((_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/home/me' : e.name === 'CLAUDE_CODE_ACCOUNT_UUID' ? account : undefined })) as never)
     o('session.id', () => ({ value: 'abc' }))
     o('session.turns', () => ({ value: 1 }))
-    o('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 1, window: 10, percent: 0 }, rateLimits: [], cost: { usd: 1 } } }))
+    o('command.register', () => ({ value: undefined }))
+    o('session.start', ((_$: unknown, e: unknown) => e) as never)
+    o('session.usage', () => ({ value: { startedAt: T0, context: { tokens: 1, window: 10, percent: 0 }, rateLimits: [], cost: { usd: 1 } } }))
+    o('turn.start', ((_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId })) as never)
     o('turn.complete', () => ({ text: '' }))
+    o('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false }, text: '' }) as never)
     o('process.run', ((_$: unknown, e: { argv: string[] }) => {
-      if (e.argv[0] === '/bin/sh' && e.argv[4] === '/home/me/.claude/usage-band/models/turns') lines.push(e.argv[5]!)
+      if (e.argv[0] === '/bin/sh' && e.argv[2] === APPEND_SH && e.argv[4] === BEATS) lines.push(e.argv[5]!)
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }) as never)
-    await $.turn.complete({ answer: '', durationMs: 5000, isAborted: false, turnId: 't1', reason: 'answer', agentId: 'agent-1' } as never)
-    await $.turn.complete({ answer: '', durationMs: 60_000, isAborted: false, turnId: 't2', reason: 'answer' } as never)
-    expect(lines).toEqual(['abc default 2026-11-10T11:59:55 2026-11-10T12:00:00', 'abc default 2026-11-10T11:59:00 2026-11-10T12:00:00'])
+    return { clock, lines, o }
+  }
+  const at = (ms: number) => new Date(ms).toISOString().slice(0, 19)
+
+  test('idle: no beat at start or on the timer', async ($, on) => {
+    const { clock, lines } = setup(on)
+    await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true } as never)
+    await clock.advance(5 * 60_000)
+    expect(lines).toEqual([])
+  })
+
+  test('a beat at turn.start and turn.complete, main and subagent; no account id writes default', async ($, on) => {
+    const { lines } = setup(on)
+    await $.turn.start({ text: 'go', turnId: 't1' } as never)
+    await $.turn.complete({ answer: '', durationMs: 5000, isAborted: false, turnId: 't2', reason: 'answer', agentId: 'agent-1' } as never)
+    await $.turn.complete({ answer: '', durationMs: 60_000, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+    expect(lines).toEqual([`abc default ${at(T0)}`, `abc default ${at(T0)}`, `abc default ${at(T0)}`])
+  })
+
+  test('the timer beats every minute while activity is within 2 minutes, then stops; a subagent tool call is activity', async ($, on) => {
+    const { clock, lines } = setup(on, 'acc-1')
+    await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true } as never)
+    await clock.advance(10 * 60_000)
+    expect(lines).toEqual([])
+    const t = clock.now()
+    await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-1' } as never)
+    await clock.advance(4 * 60_000)
+    // The timer's phase: the beats fall within 2 minutes after the call, never after.
+    expect(lines.length).toBe(2)
+    for (const l of lines) {
+      const [sid, acc, time] = l.split(' ')
+      expect(sid).toBe('abc')
+      expect(acc).toBe('acc-1')
+      const ms = Date.parse(`${time}Z`) - t
+      expect(ms > 0 && ms <= 120_000).toBe(true)
+    }
+  })
+
+  test('a step still streaming keeps the timer beating; it stops 2 minutes after the step ends', async ($, on) => {
+    const { clock, lines, o } = setup(on)
+    o('turn.step', async function* (_$: unknown, e: { turnId: string; index: number }) {
+      await clock.sleep(5 * 60_000)
+      return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
+    } as never)
+    await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true } as never)
+    await clock.advance(10 * 60_000)
+    expect(lines).toEqual([])
+    const stream = $.turn.step({ turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1, agentId: 'agent-1' } as never)
+    const drained = (async () => { for await (const _ of stream) void _ })()
+    await clock.advance(5 * 60_000)
+    await drained
+    // Five minutes of a streaming step: a beat each minute, past the 2-minute idle bound.
+    expect(lines.length).toBeGreaterThan(3)
+    const during = lines.length
+    await clock.advance(10 * 60_000)
+    expect(lines.length - during).toBeLessThan(3)
+    const after = lines.length
+    await clock.advance(5 * 60_000)
+    expect(lines.length).toBe(after)
+  })
+
+  test('a step that never closes stops counting 15 minutes after it opened', async ($, on) => {
+    const { clock, lines, o } = setup(on)
+    o('turn.step', async function* (_$: unknown, e: { turnId: string; index: number }) {
+      await clock.sleep(24 * 60 * 60_000)
+      return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
+    } as never)
+    await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true } as never)
+    void (async () => { for await (const _ of $.turn.step({ turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 1 } as never)) void _ })()
+    await clock.advance(20 * 60_000)
+    const at20 = lines.length
+    expect(at20).toBeGreaterThan(10)
+    await clock.advance(10 * 60_000)
+    expect(lines.length).toBe(at20)
+  })
+})
+
+describe('readings log', () => {
+  const T0 = Date.parse('2027-08-01T12:00:00Z')
+  const READS = '/home/me/.claude/usage-band/models/readings'
+  test('the first reading of a window and each changed percent are appended; an unchanged poll writes nothing', async ($, on) => {
+    const o = on as unknown as (ev: string, fn: (...a: never[]) => unknown) => void
+    const clock = mock.clock(on as never, { now: T0 })
+    const lines: string[] = []
+    let five = { utilization: 0, resets_at: '2027-08-01T15:00:00.412Z' }
+    o('env.get', ((_$: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/home/me' : e.name === 'CLAUDE_CODE_ACCOUNT_UUID' ? 'acc-r' : undefined })) as never)
+    o('session.id', () => ({ value: 'abc' }))
+    o('session.turns', () => ({ value: 1 }))
+    o('command.register', () => ({ value: undefined }))
+    o('session.start', ((_$: unknown, e: unknown) => e) as never)
+    o('session.usage', () => ({ value: { startedAt: T0, context: { tokens: 1, window: 10, percent: 0 }, rateLimits: [], cost: { usd: 1 } } }))
+    o('session.authorize', () => ({ value: { handle: 'h', kind: 'bearer' } }))
+    o('http.fetch', ((_$: unknown, e: { url: string }) => ({
+      value: { status: 200, ok: true, headers: {}, text: e.url.endsWith('/usage') ? JSON.stringify({ five_hour: five, seven_day: { utilization: 40, resets_at: '2027-08-05T10:00:00Z' } }) : '{}' },
+    })) as never)
+    o('process.run', ((_$: unknown, e: { argv: string[] }) => {
+      if (e.argv[0] === '/bin/sh' && e.argv[2] === APPEND_SH && e.argv[4] === READS) lines.push(e.argv[5]!)
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }) as never)
+    const at = (ms: number) => new Date(ms).toISOString().slice(0, 19)
+    await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true } as never)
+    await clock.advance(1)
+    expect(lines).toEqual([`acc-r five_hour 2027-08-01T15:00 ${at(T0 + 1)} 0`, `acc-r seven_day 2027-08-05T10:00 ${at(T0 + 1)} 40`])
+    await clock.advance(60_000)
+    expect(lines.length).toBe(2)
+    five = { ...five, utilization: 3, resets_at: '2027-08-01T15:00:00.9Z' }
+    await clock.advance(60_000)
+    expect(lines.slice(2)).toEqual([`acc-r five_hour 2027-08-01T15:00 ${at(T0 + 120_001)} 3`])
+    await clock.advance(60_000)
+    expect(lines.length).toBe(3)
+    five = { utilization: 3, resets_at: '2027-08-01T20:00:00Z' }
+    await clock.advance(60_000)
+    expect(lines.slice(3)).toEqual([`acc-r five_hour 2027-08-01T20:00 ${at(T0 + 240_001)} 3`])
   })
 })

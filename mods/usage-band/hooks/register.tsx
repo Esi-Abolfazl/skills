@@ -9,9 +9,9 @@ import { ACCENT } from './cells'
 import { PANEL_PAD, SLOT_UNDER, STRIP_PX, FRAME_USAGE, lookOf, panelSvg, parseFrameArgs, parseFrameFile, pickWithLabel } from './account'
 import type { Frames } from './account'
 import { VERSION } from './version'
-import { APPEND_SH, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_TURNS_SH, SOURCES, TURNS_KEEP_MS, TURNS_PRUNE_BYTES, WINDOW_AWK, isoSec, parseQuery, parseWindows, turnLine, windowStarts } from './models'
+import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, WINDOW_AWK, beatLine, isoSec, parseLocalStarts, parseQuery, parseWindows, readingLine, windowStarts } from './models'
 import { costOf, stale as pricesStale } from './prices'
-import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, windowLabel, windowSpec } from './view'
+import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, windowKey, windowLabel, windowSpec } from './view'
 
 type ClientEl = (p: { key: string; module: string; props: unknown; width: string; height?: string }) => never
 type SvgEl = (p: { source: string; width: number; height: number; alt: string }) => never
@@ -212,12 +212,30 @@ async function pollLimits($: EngineInterface) {
       return
     }
     await keepLimits($, limits)
+    // After the fetch: the reading is as old as the response, and a request that opens a window may land during the fetch.
+    const readAt = await $.clock.now()
     await update($, stats, s => ({ ...EMPTY, ...s, limitsAt: now }))
+    await logReadings($, limits, readAt).catch(() => undefined)
     void pollPlan($)
   } catch {
     backoffUntil = now + BACKOFF_MS
   } finally {
     polling = false
+  }
+}
+
+// The readings log (hooks/models.ts rule 6): a window's first reading, then a changed percent. A reload forgets what was
+// written and may write one duplicate.
+const written = new Map<string, number>()
+async function logReadings($: EngineInterface, limits: RateLimit[], now: number) {
+  const [acc, dir] = [await accountTag($), await modelsDir($)]
+  for (const l of limits) {
+    if (l.resetsAt === undefined || !Number.isFinite(Date.parse(l.resetsAt))) continue
+    const key = windowKey(l.resetsAt)
+    const id = `${acc} ${l.kind} ${key}`
+    if (written.get(id) === l.percentUsed) continue
+    await appendLine($, `${dir}/readings`, readingLine(acc, l.kind, key, now, l.percentUsed))
+    written.set(id, l.percentUsed)
   }
 }
 
@@ -252,37 +270,40 @@ async function scanModels($: EngineInterface, parity = false) {
       const check = parityWanted && !more ? await sessionParity($, dir) : undefined
       if (check !== undefined) parityWanted = false
       // Only after a scan that read everything: a locked-out or partial one leaves the ledger behind, so the old windows stay.
-      const win = r.exitCode === 0 && !more ? await sessionWindows($, dir, started) : undefined
+      const found = r.exitCode === 0 && !more ? await sessionWindows($, dir, started) : undefined
       // An idle run that finds the same figures redraws nothing.
-      const key = `${q.stdout}|${more}|${JSON.stringify(win)}`
+      const key = `${q.stdout}|${more}|${JSON.stringify(found)}`
       if (key !== lastQuery || check !== undefined)
-        await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: more, modelsError: undefined, ...(check !== undefined ? { parity: check } : {}), ...(win !== undefined ? { windows: win } : {}) }))
+        await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: more, modelsError: undefined, ...(check !== undefined ? { parity: check } : {}), ...(found !== undefined ? { windows: found.windows, localStarts: found.localStarts } : {}) }))
       lastQuery = key
       if (!more) break
     }
-    await pruneTurns($, dir)
+    await pruneLogs($, dir)
   } catch (err) {
     await update($, stats, s => ({ ...EMPTY, ...s, modelsError: String(err).slice(0, 160) }))
   } finally {
     scanning = false
   }
 }
-// Rotates the turns file to turns.1 past the size limit, keeping 8 days (the 7-day window plus a day), from the scan timer.
-const pruneTurns = async ($: EngineInterface, dir: string) => {
-  const cut = isoSec((await $.clock.now()) - TURNS_KEEP_MS)
-  const r = await $.process.run(['/bin/sh', '-c', PRUNE_TURNS_SH, 'sh', `${dir}/turns`, cut, String(TURNS_PRUNE_BYTES)])
-  if (r.exitCode !== 0) throw new Error(`turns prune exited ${r.exitCode}`)
+// Rotates beats and readings to .1 past the size limit, keeping 8 days (the 7-day window plus a day), from the scan timer.
+const pruneLogs = async ($: EngineInterface, dir: string) => {
+  const cut = isoSec((await $.clock.now()) - LOG_KEEP_MS)
+  for (const [name, col] of [['beats', 3], ['readings', 4]] as const) {
+    await $.process.run(['/bin/sh', '-c', PRUNE_LOG_SH, 'sh', `${dir}/${name}`, cut, String(LOG_PRUNE_BYTES), String(col)]).catch(() => undefined)
+  }
+  await $.process.run(['/bin/sh', '-c', PRUNE_TURNS_SH, 'sh', dir, String(LOG_KEEP_MS / 60_000)])
 }
 // This session's use in each of the account's current limit windows (WINDOW_AWK). end: the scan's start time.
-// A failed query is [], not "unchanged": a share from an older reading must not stay on screen.
+// A failed query is empty, not "unchanged": a share from an older reading must not stay on screen.
 async function sessionWindows($: EngineInterface, dir: string, end: number) {
+  const none = { windows: [], localStarts: [] }
   const usage = await $.session.usage().catch(() => undefined)
-  if (usage === undefined) return []
+  if (usage === undefined) return none
   const now = await $.clock.now()
   const { lim, keys } = windowSpec(liveLimits(await load($), usage, now).limits)
-  if (lim === '') return []
-  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `TURNS=${dir}/turns`, '-v', `OLD=${dir}/turns.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger`])
-  return q.exitCode === 0 ? parseWindows(q.stdout, keys) : []
+  if (lim === '') return none
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEAT_S=${BEAT_MS / 1000}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger`])
+  return q.exitCode === 0 ? { windows: parseWindows(q.stdout, keys), localStarts: parseLocalStarts(q.stdout, keys) } : none
 }
 // This session's priced ledger rows against the engine's own cost: a gap means the price table is stale (or a model is unpriced).
 async function sessionParity($: EngineInterface, dir: string) {
@@ -301,14 +322,30 @@ async function sessionParity($: EngineInterface, dir: string) {
 const appendLine = async ($: EngineInterface, file: string, line: string) => {
   await $.process.run(['/bin/sh', '-c', APPEND_SH, 'sh', file, line])
 }
-// A window with no account id tags its turns "default": a stand-in, not an account (WINDOW_AWK rule 5).
+// A window with no account id tags its beats "default": a stand-in, not an account (WINDOW_AWK rule 5).
 const accountTag = async ($: EngineInterface) => (await accountId($)) || 'default'
 const modelsDir = async ($: EngineInterface) => `${await configDir($)}/usage-band/models`
-async function logTurn($: EngineInterface, durationMs: number) {
-  const end = await $.clock.now()
+// Heartbeats tie ledger rows to an account (WINDOW_AWK): a row counts for the account whose window beat for its session
+// within BEAT_SLACK_S of it. Subagents keep writing messages after the turn that started them ends, so a beat follows the
+// session's activity (any step, main or subagent, or tool call), not its turns. A step still streaming counts as activity:
+// its message lands when it ends, however long that takes.
+const ACTIVE_MS = 120_000
+// A step abandoned without closing never runs its finally: an open step counts only this long after it opened.
+const STEP_MAX_MS = 15 * 60_000
+let lastActivity = Number.NEGATIVE_INFINITY
+const openSteps = new Map<string, number>()
+const touch = async ($: EngineInterface) => {
+  lastActivity = await $.clock.now()
+}
+async function beat($: EngineInterface) {
+  const at = await $.clock.now()
   const [sid, acc, dir] = [await $.session.id(), await accountTag($), await modelsDir($)]
-  const ms = Number.isFinite(durationMs) ? durationMs : 0
-  await appendLine($, `${dir}/turns`, turnLine(sid, acc, end, ms))
+  await appendLine($, `${dir}/beats`, beatLine(sid, acc, at))
+}
+async function beatIfActive($: EngineInterface) {
+  const now = await $.clock.now()
+  for (const [k, at] of openSteps) if (now - at > STEP_MAX_MS) openSteps.delete(k)
+  if (openSteps.size > 0 || now - lastActivity <= ACTIVE_MS) await beat($)
 }
 
 const fail = ($: EngineInterface, scanError: string) => update($, stats, s => ({ ...EMPTY, ...s, scanError }))
@@ -348,6 +385,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     // First, so a failure below never stops it. A Client that fails again is dropped again.
     $.clock.every(POLL_MS, () => void Promise.all([pollLimits($), syncFrames($)]))
+    $.clock.every(BEAT_MS, () => void beatIfActive($).catch(() => undefined))
     $.clock.every(RETRY_MS, () => {
       if (down.size === 0) return
       down.clear()
@@ -364,9 +402,31 @@ export const register: Register = (on, options) => {
     $.clock.every(SCAN_MS, () => void scanModels($))
     $.clock.after(1, () => void scanModels($))
     $.clock.after(1, () => void pollLimits($))
+    await beatIfActive($).catch(() => undefined)
     await refresh($)
     return next(e)
   }).catch(($, e, next) => next(e))
+
+  on('turn.start', async ($, e, next) => {
+    const started = await next(e)
+    await touch($)
+    await beat($).catch(() => undefined)
+    return started
+  }).catch(($, e, next) => next(e))
+
+  on('turn.step', async function* ($, e, next) {
+    await touch($)
+    const key = `${e.agentId ?? ''}:${e.turnId}:${e.index}`
+    openSteps.set(key, lastActivity)
+    try {
+      return yield* next(e)
+    } finally {
+      openSteps.delete(key)
+      lastActivity = Math.max(lastActivity, await $.clock.now())
+    }
+  }).catch(async function* ($, e, next) {
+    return yield* next(e)
+  })
 
   on('command.run', { command: 'usage-band' }, async ($, e) => {
     const [verb, ...rest] = e.args.trim().split(/\s+/)
@@ -404,6 +464,7 @@ export const register: Register = (on, options) => {
 
   // A test run sets the tests pill; a later code edit marks it stale.
   on('tool.call', async ($, e, next) => {
+    await touch($)
     if (e.tool === 'Bash' && isTestCommand(e.command)) {
       const ran = await next(e)
       if (ran.deny === undefined) {
@@ -426,8 +487,9 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    // Before the subagent return below: a subagent's span is what ties its ledger rows to an account.
-    await logTurn($, e.durationMs).catch(() => undefined)
+    // Before the subagent return below: a short subagent run may see no timer beat.
+    await touch($)
+    await beat($).catch(() => undefined)
     if (e.agentId !== undefined) return done
     const usage = await $.session.usage().catch(() => undefined)
     // The polled figure is the account's; the reply's only fills in when polling is down. A fetch has no timeout, so it runs from a timer.

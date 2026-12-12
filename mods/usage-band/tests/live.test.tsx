@@ -246,7 +246,11 @@ describe('session share, scan to screen', () => {
     expect(q).toContain('SID=S')
     expect(q).toContain('ACC=A')
     expect(q).toContain('UPTO=2026-10-16T12:00:00')
-    expect(q).toContain('LIM=five_hour,2026-10-16T09:00:00,;seven_day,2026-10-11T14:00:00,')
+    expect(q).toContain('BEATS=/home/me/.claude/usage-band/models/beats')
+    expect(q).toContain('BEATS1=/home/me/.claude/usage-band/models/beats.1')
+    expect(q).toContain('READS=/home/me/.claude/usage-band/models/readings')
+    expect(q).toContain('READS1=/home/me/.claude/usage-band/models/readings.1')
+    expect(q).toContain('LIM=five_hour,2026-10-16T09:00:00,,2026-10-16T14:00;seven_day,2026-10-11T14:00:00,,2026-10-18T14:00')
     const x = await sources($)
     expect(x.five).toBe(true)
     expect(x.seven).toBe(true)
@@ -255,9 +259,24 @@ describe('session share, scan to screen', () => {
     expect(x.drawn).toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">14%</)
   })
 
-  test('another session\'s untagged use hides every share', async ($, on) => {
-    const argvs = await run($, on, W('five_hour', 'otherU', 5) + W('seven_day', 'otherU', 5))
+  test('another session\'s untagged use wide enough to leave a range of 5 points or more hides every share', async ($, on) => {
+    const argvs = await run($, on, W('five_hour', 'otherU', 5000) + W('seven_day', 'otherU', 5000))
     expect(argvs.some(a => a.includes(WINDOW_AWK))).toBe(true)
+    const x = await sources($)
+    expect(x.any).toBeUndefined()
+    expect(x.drawn).not.toContain('class="share"')
+  })
+
+  test('a reading above 0 before the first local row (outside use) hides that limit\'s share; another limit keeps its own', async ($, on) => {
+    await run($, on, 'F five_hour 2026-10-16T10:00:00 3\nF seven_day 2026-10-16T10:00:00 -\n')
+    const x = await sources($)
+    expect(x.five).toBe(false)
+    expect(x.seven).toBe(true)
+    expect(x.drawn).not.toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">14%</)
+  })
+
+  test('outside use on both limits hides the sentence and the band legend', async ($, on) => {
+    await run($, on, 'F five_hour 2026-10-16T10:00:00 3\nF seven_day 2026-10-16T10:00:00 0.5\n')
     const x = await sources($)
     expect(x.any).toBeUndefined()
     expect(x.drawn).not.toContain('class="share"')

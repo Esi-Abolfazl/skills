@@ -131,9 +131,25 @@ describe('this session\'s share of a limit', () => {
     expect(s.pct).toBe(9)
     expect(shareFigure(s, 'legend')).toBe('≈9%')
   })
-  test('any untagged use hides the share, this session\'s or another\'s', () => {
-    expect(sessionShare(12, [use('selfT', 100), use('acctT', 100), use('selfU', 1)])).toBeUndefined()
-    expect(sessionShare(12, [use('selfT', 100), use('acctT', 200), use('otherU', 1)])).toBeUndefined()
+  test('untagged use: a range under SHARE_RANGE_MAX points shows its midpoint as an estimate', () => {
+    // low 100 x 951 / 1000 = 95.1, high 100: 4.9 points wide
+    const s = sessionShare(100, [use('selfT', 951), use('acctT', 951), use('otherU', 49)])!
+    expect(s.exact).toBe(false)
+    expect(Math.abs(s.pct - 97.55)).toBeLessThan(1e-6)
+    expect(shareFigure(s, 'legend')).toBe('≈98%')
+    expect(shareSentence(s, '5-hour')).toBe('This session used about 98% of the 5-hour limit.')
+  })
+  test('untagged use: a range of SHARE_RANGE_MAX points or more hides the share, this session\'s or another\'s', () => {
+    // low 100 x 950 / 1000 = 95, high 100: 5 points wide
+    expect(sessionShare(100, [use('selfT', 950), use('acctT', 950), use('otherU', 50)])).toBeUndefined()
+    // other sessions' untagged rows: low 100 x 100 / 200 = 50, high 100
+    expect(sessionShare(100, [use('selfT', 100), use('acctT', 100), use('otherU', 100)])).toBeUndefined()
+  })
+  test('own untagged use narrow enough: between counting it as another\'s and as its own', () => {
+    // low 20 x 100 / 200 = 10, high 20 x 102 / 202 = 10.099
+    const s = sessionShare(20, [use('selfT', 100), use('acctT', 200), use('selfU', 2)])!
+    expect(Math.abs(s.pct - 10.0495)).toBeLessThan(1e-3)
+    expect(s.exact).toBe(false)
   })
   test('price weighs the models: a Haiku-heavy other session counts for little', () => {
     const s = sessionShare(10, [use('selfT', 1000), use('acctT', 1000), use('acctT', 1000, 'claude-haiku-5-5')])!
@@ -163,7 +179,7 @@ describe('this session\'s share of a limit', () => {
       { kind: 'seven_day_other', percentUsed: 1, resetsAt: '2026-10-20T13:00:00Z' },
       { kind: 'seven_day', percentUsed: 1 },
     ])
-    expect(spec.lim).toBe('five_hour,2026-10-16T08:20:00,;seven_day_fable,2026-10-13T13:00:00,claude-fable-')
+    expect(spec.lim).toBe('five_hour,2026-10-16T08:20:00,,2026-10-16T13:20;seven_day_fable,2026-10-13T13:00:00,claude-fable-,2026-10-20T13:00')
     expect(spec.keys).toEqual({ five_hour: '2026-10-16T13:20', seven_day_fable: '2026-10-20T13:00' })
   })
   test('the view puts it on the limit, only for the current window and once the scan caught up', () => {
@@ -175,6 +191,12 @@ describe('this session\'s share of a limit', () => {
     expect(v.limits[0]!.session).toEqual({ pct: 14, exact: true })
     expect(v.limits[1]!.session).toBeUndefined()
     expect(buildView({ ...base, windows, modelsMore: true }, u, NOW).limits[0]!.session).toBeUndefined()
+    // Rule 6: the limit rose before this machine's first use in the window; a reading of 0, or one of an older window, does not hide
+    const start = (pctBefore?: number, k = key) => [{ kind: 'five_hour', key: k, firstLocal: '2026-10-16T10:00:00', ...(pctBefore !== undefined ? { pctBefore } : {}) }]
+    expect(buildView({ ...base, windows, localStarts: start(2) }, u, NOW).limits[0]!.session).toBeUndefined()
+    expect(buildView({ ...base, windows, localStarts: start(0) }, u, NOW).limits[0]!.session).toEqual({ pct: 14, exact: true })
+    expect(buildView({ ...base, windows, localStarts: start() }, u, NOW).limits[0]!.session).toEqual({ pct: 14, exact: true })
+    expect(buildView({ ...base, windows, localStarts: start(2, '2026-10-16T09:00') }, u, NOW).limits[0]!.session).toEqual({ pct: 14, exact: true })
     const old = windows.map(w => ({ ...w, key: '2026-10-16T09:00' }))
     expect(buildView({ ...base, windows: old }, u, NOW).limits[0]!.session).toBeUndefined()
     const bar = (p?: { segs: { kind: string; share?: number }[] }) => p?.segs.find(x => x.kind === 'bar')?.share

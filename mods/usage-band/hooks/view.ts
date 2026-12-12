@@ -79,16 +79,21 @@ export function windowSpec(limits: RateLimit[]): { lim: string; keys: Record<str
     const prefix = LIMIT_MODELS[l.kind]
     if (l.resetsAt === undefined || span === undefined || prefix === undefined || !Number.isFinite(Date.parse(l.resetsAt))) continue
     keys[l.kind] = windowKey(l.resetsAt)
-    parts.push(`${l.kind},${isoSec(Date.parse(`${keys[l.kind]}:00Z`) - span)},${prefix}`)
+    parts.push(`${l.kind},${isoSec(Date.parse(`${keys[l.kind]}:00Z`) - span)},${prefix},${keys[l.kind]}`)
   }
   return { lim: parts.join(';'), keys }
 }
 
 const tokensOf = (t: Tokens) => t.input + t.output + t.cacheRead + t.cacheWrite
-// One value or none. Rows with no account tag (selfU, otherU) leave the split unknown, so any of them hides the share:
-// the owner waits for the first reset after this update, when the whole window was recorded with account tags.
-// Rule 4 in hooks/models.ts decides exact; otherwise each class is priced (price stands in for a model's weight on the limit).
-export function sessionShare(pct: number, rows: WindowUse[]): Share | undefined {
+// The owner's call of 2026-12-11: a low range below 5 points may show as ≈ (its midpoint); 5 or more hides the share.
+export const SHARE_RANGE_MAX = 5
+// One value or none. Rows with no account tag (selfU, otherU) leave the split unknown within a range: low counts other
+// sessions' untagged rows as ACC's use (this session's own untagged rows are ACC's too if they are anyone's here, so they
+// never add to another session's share), high counts this session's own untagged rows as its own and other sessions' as
+// another account's. Rule 4 in hooks/models.ts decides exact; each class is priced (price stands in for a model's weight on the limit).
+// pctBefore: the highest reading before the window's first local row (rule 6); above 0, outside use is in the percent.
+export function sessionShare(pct: number, rows: WindowUse[], pctBefore?: number): Share | undefined {
+  if (pctBefore !== undefined && pctBefore > 0) return undefined
   const sum = (f: (t: Tokens, model: string) => number | undefined) => {
     const n = { selfT: 0, selfU: 0, acctT: 0, otherU: 0 }
     for (const r of rows) {
@@ -99,13 +104,17 @@ export function sessionShare(pct: number, rows: WindowUse[]): Share | undefined 
     return n
   }
   const t = sum(tokensOf)!
-  if (t.selfU > 0 || t.otherU > 0 || t.acctT <= 0) return undefined
-  if (t.selfT === t.acctT) return { pct, exact: true }
+  if (t.acctT <= 0) return undefined
+  const untagged = t.selfU > 0 || t.otherU > 0
+  if (!untagged && t.selfT === t.acctT) return { pct, exact: true }
   // A model with no price leaves the split unknown: no line rather than a skewed one.
   const c = sum((x, model) => costOf(model, x))
   // No priced use of its own in the window: nothing to show for this session.
   if (c === undefined || c.acctT <= 0 || c.selfT <= 0) return undefined
-  return { pct: (pct * c.selfT) / c.acctT, exact: false }
+  if (!untagged) return { pct: (pct * c.selfT) / c.acctT, exact: false }
+  const low = (pct * c.selfT) / (c.acctT + c.otherU)
+  const high = (pct * (c.selfT + c.selfU)) / (c.acctT + c.selfU)
+  return high - low < SHARE_RANGE_MAX ? { pct: (low + high) / 2, exact: false } : undefined
 }
 
 // The one wording of a share's figure. legend (band): "14%", "≈9%", "<1%". words (tooltip, pane): "14%", "about 9%", "less than 1%".
@@ -225,7 +234,8 @@ export function buildView(s: Stats, usage: SessionUsage, now: number): View {
     if (s.modelsMore || r?.resetsAt === undefined || s.windows === undefined) return l
     const key = windowKey(r.resetsAt)
     const rows = s.windows.filter(w => w.kind === l.kind && w.key === key)
-    const session = rows.length > 0 ? sessionShare(l.pct, rows) : undefined
+    const before = s.localStarts?.find(w => w.kind === l.kind && w.key === key)?.pctBefore
+    const session = rows.length > 0 ? sessionShare(l.pct, rows, before) : undefined
     return session ? { ...l, session } : l
   }
   const limits = [readLimit(live, 'five_hour', now), readLimit(live, 'seven_day', now)].map(l =>
