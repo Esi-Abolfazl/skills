@@ -18,6 +18,6 @@ Tighten the wording of the rest and match the target file's style. Return the su
 
 ## Apply mode
 
-Apply exactly the approved proposal to the named file, matching its surrounding style, and report the diff. Resolve symlinks first. If the file is installer-owned (a third-party skill, a plugin file, a hook a tool installed), say so and follow the user's standing rule for editing installed files; with none, ask before editing, since the next update overwrites it. Touch no other file.
+Apply exactly the approved proposal to the named file, matching its surrounding style, and report the diff. Resolve symlinks first. If the file is installer-owned (a third-party skill, a plugin file, a hook a tool installed), say so and follow the user's standing rule for editing installed files; with none, ask before editing, since the next update overwrites it. Touch no other file, except a record that rule requires (for example a saved patch of the edit).
 
 For a proposal that asks whether a fact is still true: check each fact live, or use the user's answer. Change only what is wrong. Write the check date (`checked: YYYY-MM-DD` in the frontmatter, or on the line).
