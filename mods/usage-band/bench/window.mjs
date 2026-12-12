@@ -1,5 +1,5 @@
-// The window query (WINDOW_AWK), its figures on screen (parseWindows, sessionShare, the sentence), the heartbeat log and its
-// rotation, on hand-made files: real awk and sh, which the plugin tests lack.
+// The window query (WINDOW_AWK), the spans query (SPANS_AWK) and the fit (calibrate), the share on screen (sessionShare), the
+// heartbeat log and its rotation, on hand-made files: real awk and sh, which the plugin tests lack.
 // Usage: node mods/usage-band/bench/window.mjs
 import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -10,13 +10,14 @@ const work = mkdtempSync(join(tmpdir(), 'usage-band-window-'))
 // Node's ESM wants file extensions; the hooks import without. Run a copy of the figures' modules with them added.
 const hooks = join(work, 'hooks')
 mkdirSync(hooks)
-for (const f of ['models', 'prices', 'pills', 'view']) {
+for (const f of ['models', 'prices', 'pills', 'view', 'calibrate']) {
   const src = readFileSync(new URL(`../hooks/${f}.ts`, import.meta.url), 'utf8')
   writeFileSync(join(hooks, `${f}.ts`), src.replace(/from '(\.\/\w+)'/g, "from '$1.ts'"))
 }
-const { APPEND_SH, BEAT_MS, BEAT_SLACK_S, PRUNE_LOG_SH, PRUNE_TURNS_SH, WINDOW_AWK, beatLine, parseLocalStarts, parseWindows, readingLine } = await import(join(hooks, 'models.ts'))
-const { sessionShare, shareSentence } = await import(join(hooks, 'view.ts'))
-const SL = ['-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEAT_S=${BEAT_MS / 1000}`]
+const { APPEND_SH, BEAT_SLACK_S, PRUNE_LOG_SH, PRUNE_TURNS_SH, SPANS_AWK, TAG_AWK, WINDOW_AWK, beatLine, isoSec, parseSpans, parseWindows, readingLine } = await import(join(hooks, 'models.ts'))
+const { sessionShare } = await import(join(hooks, 'view.ts'))
+const { calibrate, factorOf } = await import(join(hooks, 'calibrate.ts'))
+const SL = ['-v', `SLACK=${BEAT_SLACK_S}`]
 const check = (name, ok, got) => {
   if (!ok) {
     console.error(`FAIL ${name}`, got === undefined ? '' : JSON.stringify(got))
@@ -55,7 +56,7 @@ const query = (o) => {
   const lim = o.lim ?? 'five_hour,2026-12-11T08:00:00,'
   const keys = Object.fromEntries(lim.split(';').map(p => [p.split(',')[0], 'key']))
   const out = execFileSync('awk', [...SL, '-v', `SID=${o.sid ?? 'S'}`, '-v', `ACC=${o.acc}`, '-v', `UPTO=${o.end ?? '2026-12-11T13:00:00'}`, '-v', `BEATS=${BEATS}`, '-v', `BEATS1=${BEATS1}`, '-v', `LIM=${lim}`, WINDOW_AWK, join(work, 'ledger')]).toString()
-  const sums = { selfT: 0, selfU: 0, acctT: 0, otherU: 0 }
+  const sums = { selfT: 0, selfU: 0 }
   for (const r of parseWindows(out, keys)) if (!o.kind || r.kind === o.kind) sums[r.cls] += r.input
   return sums
 }
@@ -67,14 +68,8 @@ ledger([
   row('m3', '2026-12-11T11:09:59', 'S', 4, 'sub', 'claude-sonnet-5-5'), // S's subagent on B
   row('m4', '2026-12-11T11:31:29', 'T', 8), // T on B, 89 s after its last beat: inside the slack
 ])
-check('a moved session: in B\'s window only its B beats count', eq(query({ acc: 'B' }), { selfT: 6, selfU: 0, acctT: 14, otherU: 0 }), query({ acc: 'B' }))
-check('a moved session: in A\'s window only its A beats count', eq(query({ acc: 'A' }), { selfT: 1, selfU: 0, acctT: 1, otherU: 0 }), query({ acc: 'A' }))
-check('a subagent row is its parent session\'s', query({ acc: 'B' }).selfT === 6)
-check('shared use: another session\'s tagged rows count for the account, not the session', query({ acc: 'B' }).acctT > query({ acc: 'B' }).selfT)
-
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1)])
-const alone = query({ acc: 'A' })
-check('only this session in the window: tagged equal, nothing untagged (exact)', alone.selfT === alone.acctT && alone.selfU === 0 && alone.otherU === 0, alone)
+check('a moved session: in B\'s window only its B beats count, with its subagent row; another session\'s rows count nowhere', eq(query({ acc: 'B' }), { selfT: 6, selfU: 0 }), query({ acc: 'B' }))
+check('a moved session: in A\'s window only its A beats count', eq(query({ acc: 'A' }), { selfT: 1, selfU: 0 }), query({ acc: 'A' }))
 
 ledger([
   row('m5', '2026-12-11T12:07:00', 'S', 1), // beats of both accounts within 90 s
@@ -82,20 +77,21 @@ ledger([
   row('m7', '2026-12-11T10:05:00', 'U', 4), // a session with no beats
   row('m8', '2026-12-11T10:11:31', 'S', 8), // 91 s after S's last A beat: outside the slack
 ])
-check('beats of two accounts, an hour-only row, a session with no beats and a row past the slack are untagged', eq(query({ acc: 'A' }), { selfT: 0, selfU: 11, acctT: 0, otherU: 4 }), query({ acc: 'A' }))
+check('beats of two accounts, an hour-only row and a row past the slack are untagged', eq(query({ acc: 'A' }), { selfT: 0, selfU: 11 }), query({ acc: 'A' }))
+check('a session with no beats is untagged', eq(query({ acc: 'A', sid: 'U' }), { selfT: 0, selfU: 4 }), query({ acc: 'A', sid: 'U' }))
 
 const late = (o) => query({ end: '2026-12-11T17:00:00', ...o })
 ledger([row('p1', '2026-12-11T14:02:00', 'P', 4, 'sub', 'claude-sonnet-5-5')])
-check('a subagent row 2 minutes after the parent turn ended, with beats every 60 s, is tagged', eq(late({ acc: 'A', sid: 'P' }), { selfT: 4, selfU: 0, acctT: 4, otherU: 0 }), late({ acc: 'A', sid: 'P' }))
+check('a subagent row 2 minutes after the parent turn ended, with beats every 60 s, is tagged', eq(late({ acc: 'A', sid: 'P' }), { selfT: 4, selfU: 0 }), late({ acc: 'A', sid: 'P' }))
 ledger([row('p2', '2026-12-11T14:06:31', 'P', 4, 'sub')])
-check('a row with no beat within 90 s is untagged', eq(late({ acc: 'A', sid: 'P' }), { selfT: 0, selfU: 4, acctT: 0, otherU: 0 }), late({ acc: 'A', sid: 'P' }))
+check('a row with no beat within 90 s is untagged', eq(late({ acc: 'A', sid: 'P' }), { selfT: 0, selfU: 4 }), late({ acc: 'A', sid: 'P' }))
 ledger([row('q1', '2026-12-11T16:00:00', 'Q', 2)])
-check('beats of two accounts within 90 s of a row make it untagged', eq(late({ acc: 'A', sid: 'Q' }), { selfT: 0, selfU: 2, acctT: 0, otherU: 0 }) && eq(late({ acc: 'B', sid: 'Q' }), { selfT: 0, selfU: 2, acctT: 0, otherU: 0 }), late({ acc: 'A', sid: 'Q' }))
+check('beats of two accounts within 90 s of a row make it untagged', eq(late({ acc: 'A', sid: 'Q' }), { selfT: 0, selfU: 2 }) && eq(late({ acc: 'B', sid: 'Q' }), { selfT: 0, selfU: 2 }), late({ acc: 'A', sid: 'Q' }))
 ledger([row('q2', '2026-12-11T15:58:00', 'Q', 2)])
 check('one account\'s beat alone within 90 s tags the row', late({ acc: 'A', sid: 'Q' }).selfT === 2, late({ acc: 'A', sid: 'Q' }))
 
 // The awk epoch function (no mktime on macOS awk) against JavaScript's, across month, year and leap-day edges
-const secsFn = WINDOW_AWK.slice(0, WINDOW_AWK.indexOf('\nfunction add('))
+const secsFn = TAG_AWK
 for (const t of ['1970-01-01T00:00:00', '2000-02-28T23:59:59', '2000-02-29T00:00:00', '2000-03-01T00:00:00', '2024-02-29T12:34:56', '2025-01-01T00:00:00', '2024-12-31T23:59:59', '2026-12-11T10:05:00', '2100-03-01T00:00:00']) {
   const got = Number(execFileSync('awk', [...SL, '-v', `T=${t}`, `${secsFn}\nBEGIN { printf "%d\\n", secs(T) }`]).toString())
   check(`epoch: ${t}`, got === Date.parse(`${t}Z`) / 1000, got)
@@ -106,7 +102,7 @@ ledger([
   row('m9', '2026-12-11T12:30:00', 'S', 2), // after the scan started
   row('m10', '2026-12-11T07:59:59', 'S', 4), // before the window
 ])
-check('rows after UPTO and before the window are left out', eq(query({ acc: 'A', end: '2026-12-11T12:00:00' }), { selfT: 1, selfU: 0, acctT: 1, otherU: 0 }), query({ acc: 'A', end: '2026-12-11T12:00:00' }))
+check('rows after UPTO and before the window are left out', eq(query({ acc: 'A', end: '2026-12-11T12:00:00' }), { selfT: 1, selfU: 0 }), query({ acc: 'A', end: '2026-12-11T12:00:00' }))
 
 ledger([
   row('m1', '2026-12-11T10:05:00', 'S', 1),
@@ -122,33 +118,10 @@ ledger([
   row('m1', '2026-12-11T10:05:00', 'S', 1), // S on A
   row('m12', '2026-12-11T09:05:00', 'D', 2), // D on "default"
 ])
-const dflt = query({ acc: 'A' })
-check('a "default" row against a real account is untagged (otherU), not that account\'s and not dropped', dflt.otherU === 2 && dflt.acctT === 1, dflt)
-const dflt2 = query({ acc: 'default', sid: 'D' })
-check('a real-account row against "default" is untagged too; the default row counts', dflt2.selfT === 2 && dflt2.otherU === 1, dflt2)
+check('a "default" row against a real account is untagged, not dropped', eq(query({ acc: 'A', sid: 'D' }), { selfT: 0, selfU: 2 }), query({ acc: 'A', sid: 'D' }))
+check('a real-account row against "default" is untagged too; a default row counts as tagged', eq(query({ acc: 'default' }), { selfT: 0, selfU: 1 }) && eq(query({ acc: 'default', sid: 'D' }), { selfT: 2, selfU: 0 }), query({ acc: 'default' }))
 ledger([row('m13', '2026-12-11T10:25:00', 'V', 2)])
-check('rows of another real account stay out of a real account\'s query', query({ acc: 'B' }).acctT === 0 && query({ acc: 'B' }).otherU === 0, query({ acc: 'B' }))
-
-// The query's real output through the figures the screen uses
-const shareOf = (acc, kind, pct, limit) => {
-  const lim = 'five_hour,2026-12-11T08:00:00,;seven_day,2026-12-04T13:00:00,'
-  const out = execFileSync('awk', [...SL, '-v', 'SID=S', '-v', `ACC=${acc}`, '-v', 'UPTO=2026-12-11T13:00:00', '-v', `BEATS=${BEATS}`, '-v', `BEATS1=${BEATS1}`, '-v', `LIM=${lim}`, WINDOW_AWK, join(work, 'ledger')]).toString()
-  const rows = parseWindows(out, { five_hour: 'k', seven_day: 'k' }).filter(r => r.kind === kind)
-  const share = sessionShare(pct, rows)
-  return { share, text: share && shareSentence(share, limit) }
-}
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1)])
-check('real output, S alone: exact', shareOf('A', 'five_hour', 14, '5-hour').text === 'This session used 14% of the 5-hour limit.', shareOf('A', 'five_hour', 14, '5-hour'))
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1), row('m13', '2026-12-11T10:25:00', 'V', 2)])
-check('real output, V shares the account: an estimate by price', shareOf('A', 'seven_day', 30, '7-day').text === 'This session used about 10% of the 7-day limit.', shareOf('A', 'seven_day', 30, '7-day'))
-// a default-tagged session in the window is untagged use: low 14 x 1 / 4 = 3.5, high 14 x 1 / 3 = 4.67, under 5 points
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1), row('m13', '2026-12-11T10:25:00', 'V', 2), row('m14', '2026-12-11T09:05:00', 'D', 1)])
-check('real output, a little untagged use: the range\'s midpoint as an estimate', shareOf('A', 'five_hour', 14, '5-hour').text === 'This session used about 4% of the 5-hour limit.', shareOf('A', 'five_hour', 14, '5-hour'))
-// low 30 x 1 / 13 = 2.3, high 30 x 1 / 3 = 10: 7.7 points wide
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1), row('m13', '2026-12-11T10:25:00', 'V', 2), row('m14', '2026-12-11T09:05:00', 'D', 10)])
-check('real output, untagged use leaving a range of 5 points or more: no share', shareOf('A', 'seven_day', 30, '7-day').share === undefined, shareOf('A', 'seven_day', 30, '7-day'))
-ledger([row('m13', '2026-12-11T10:25:00', 'V', 2)])
-check('real output, this session has no use in the window: no share', shareOf('A', 'five_hour', 14, '5-hour').share === undefined)
+check('rows of another real account stay out of a real account\'s query', eq(query({ acc: 'B', sid: 'V' }), { selfT: 0, selfU: 0 }), query({ acc: 'B', sid: 'V' }))
 
 // The beats file rotation: renamed to beats.1, never rewritten
 const dir = join(work, 'rot'); mkdirSync(dir)
@@ -205,75 +178,6 @@ const got = readFileSync(log, 'utf8').trim().split('\n')
 check('appends at once keep every line whole', got.length === 40 && lines.every(l => got.includes(l)), got.length)
 check('a beat line is session account time, to the second', lines[0] === 'sess-0 default 2026-12-11T10:00:00', lines[0])
 
-// Rule 6: a reading above 0 before the account's first local row in the window is outside use
-const READS = join(work, 'readings'), READS1 = join(work, 'readings.1')
-const LIMK = 'five_hour,2026-12-11T08:00:00,,2026-12-11T13:00;seven_day,2026-12-04T13:00:00,,2026-12-11T14:00'
-const KEYS = { five_hour: '2026-12-11T13:00', seven_day: '2026-12-11T14:00' }
-const at = (t) => Date.parse(`2026-12-11T${t}Z`)
-const readings = (lines, file = READS) => writeFileSync(file, lines.join('\n') + '\n')
-const outside = (acc = 'A') => {
-  const out = execFileSync('awk', [...SL, '-v', 'SID=S', '-v', `ACC=${acc}`, '-v', 'UPTO=2026-12-11T13:00:00', '-v', `BEATS=${BEATS}`, '-v', `BEATS1=${BEATS1}`, '-v', `READS=${READS}`, '-v', `READS1=${READS1}`, '-v', `LIM=${LIMK}`, WINDOW_AWK, join(work, 'ledger')]).toString()
-  const rows = parseWindows(out, KEYS)
-  const starts = parseLocalStarts(out, KEYS)
-  const shareFor = (kind, pct) => sessionShare(pct, rows.filter(r => r.kind === kind), starts.find(x => x.kind === kind)?.pctBefore)
-  return { starts, five: shareFor('five_hour', 14), seven: shareFor('seven_day', 30) }
-}
-rmSync(READS1, { force: true })
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1)]) // S alone on A, first local row at 10:05
-check('a reading line is account kind windowKey time percent', readingLine('A', 'five_hour', '2026-12-11T13:00', at('09:30:00'), 3) === 'A five_hour 2026-12-11T13:00 2026-12-11T09:30:00 3', readingLine('A', 'five_hour', '2026-12-11T13:00', at('09:30:00'), 3))
-// S's first beat on A (10:00:00) is the start of local use, before its first row
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('09:30:00'), 0), readingLine('A', 'five_hour', KEYS.five_hour, at('09:59:00'), 3), readingLine('A', 'five_hour', KEYS.five_hour, at('10:00:00'), 9)])
-let o = outside()
-check('a reading above 0 before the first local use hides the share', o.five === undefined && eq(o.starts.find(x => x.kind === 'five_hour'), { kind: 'five_hour', key: KEYS.five_hour, firstLocal: '2026-12-11T10:00:00', pctBefore: 3 }), o)
-check('a reading at the first local use\'s own second is not before it', o.starts.find(x => x.kind === 'five_hour')?.pctBefore === 3, o.starts)
-check('another limit with no reading before its first local row keeps its share', o.seven?.exact === true && o.starts.find(x => x.kind === 'seven_day')?.pctBefore === undefined, o)
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('09:30:00'), 0), readingLine('A', 'five_hour', KEYS.five_hour, at('10:10:00'), 14)])
-o = outside()
-check('a reading of 0 before the first local row shows the share', o.five?.exact === true && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === 0, o)
-// the turn.start beat comes 100 s before the window's start (08:00:00): still first local use, so a later reading does not hide
-appendFileSync(BEATS, 'S A 2026-12-11T07:58:20\n')
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('07:00:00'), 0), readingLine('A', 'five_hour', KEYS.five_hour, at('08:30:00'), 9)])
-o = outside()
-check('a beat 100 s before the window start is first local use: a reading above 0 after it does not hide', o.five?.exact === true && o.starts.find(x => x.kind === 'five_hour')?.firstLocal === '2026-12-11T07:58:20' && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === 0, o)
-writeFileSync(BEATS, readFileSync(BEATS, 'utf8').replace('S A 2026-12-11T07:58:20\n', ''))
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('10:10:00'), 14)])
-o = outside()
-check('no reading before the first local row shows the share', o.five?.exact === true && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === undefined, o)
-readings([readingLine('B', 'five_hour', KEYS.five_hour, at('09:30:00'), 20), readingLine('A', 'five_hour', '2026-12-11T08:00', at('09:30:00'), 40), readingLine('A', 'seven_day', KEYS.seven_day, at('09:30:00'), 0)])
-o = outside()
-check('readings of another account or another windowKey are ignored', o.five?.exact === true && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === undefined, o)
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('09:00:00'), 2)], READS1)
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('10:10:00'), 14)])
-o = outside()
-check('a reading in readings.1 counts', o.five === undefined && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === 2, o)
-rmSync(READS1)
-// an untagged row of another session is local use too: its time is the first local row
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1), row('m14', '2026-12-11T09:05:00', 'D', 1)])
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('09:30:00'), 3)])
-o = outside()
-check('an untagged row starts local use: a reading after it proves nothing', o.starts.find(x => x.kind === 'five_hour')?.firstLocal === '2026-12-11T09:05:00' && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === undefined, o.starts)
-// a row of another real account is not local use of ACC
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1), row('m2', '2026-12-11T11:05:00', 'S', 2)])
-o = outside()
-check('a row of another account does not start local use', o.starts.find(x => x.kind === 'five_hour')?.firstLocal === '2026-12-11T10:00:00', o.starts)
-ledger([row('m2', '2026-12-11T11:05:00', 'S', 2)])
-check('no local row of the account: no F line', outside().starts.length === 0, outside().starts)
-
-// a beat of ACC starts local use before its first ledger row: the row's time is when the response ended
-const BEATS_SAVED = readFileSync(BEATS, 'utf8')
-appendFileSync(BEATS, 'X A 2026-12-11T09:50:00\n')
-ledger([row('m1', '2026-12-11T10:05:00', 'S', 1)])
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('09:55:00'), 3)])
-o = outside()
-check('a reading above 0 after the first beat but before the first ledger row does not hide', o.five?.exact === true && o.starts.find(x => x.kind === 'five_hour')?.firstLocal === '2026-12-11T09:50:00' && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === undefined, o)
-readings([readingLine('A', 'five_hour', KEYS.five_hour, at('09:45:00'), 3)])
-o = outside()
-check('a reading above 0 before both the first beat and the first ledger row hides', o.five === undefined && o.starts.find(x => x.kind === 'five_hour')?.pctBefore === 3, o)
-appendFileSync(BEATS, 'Y B 2026-12-11T09:40:00\n')
-o = outside()
-check('a beat of another account does not start local use', o.starts.find(x => x.kind === 'five_hour')?.firstLocal === '2026-12-11T09:50:00', o.starts)
-writeFileSync(BEATS, BEATS_SAVED)
-
 // the readings file rotates like beats, its time in field 4
 const R = join(dir, 'readings'), R1 = `${R}.1`
 const mkr = (day, n) => Array.from({ length: n }, (_, i) => `A five_hour 2026-${day}T13:00 2026-${day}T10:00:00 ${i}`).join('\n') + '\n'
@@ -287,5 +191,103 @@ check('readings rotation: a recent readings.1 means nothing happens', readFileSy
 writeFileSync(R1, mkr('11-01', 50))
 rotr()
 check('readings rotation: an old readings.1 is deleted, then the file rotates', !existsSync(R) && readFileSync(R1, 'utf8') === mkr('12-11', 50))
+
+// The rate (SPANS_AWK, then calibrate) on hand-made readings, ledger and beats: the real awk and fit.
+const SD = join(work, 'spans')
+mkdirSync(SD)
+const OPUS = 'claude-opus-5-5' // US$ 20 per million output tokens
+const SONNET = 'claude-sonnet-5-5' // US$ 10 per million output tokens
+const outFor = (usd, model = OPUS) => Math.round((usd / (model === OPUS ? 20 : 10)) * 1e6)
+const spansOf = (acc, upto) => {
+  const out = execFileSync('env', ['LC_ALL=C', 'awk', ...SL, '-v', `ACC=${acc}`, '-v', `BEATS=${join(SD, 'beats')}`, '-v', `BEATS1=${join(SD, 'beats.1')}`, '-v', `READS=${join(SD, 'readings')}`, '-v', `READS1=${join(SD, 'readings.1')}`, '-v', 'FROM=2026-12-05T00:00:00', '-v', `UPTO=${upto}`, '-v', 'KINDS=five_hour,;seven_day,', SPANS_AWK, join(SD, 'ledger')]).toString()
+  const { pairs, uses } = parseSpans(out)
+  return calibrate(pairs, uses).find(c => c.kind === 'five_hour')
+}
+// A 5-hour window of work, minute by minute: cost(m) is session S's use in minute m (a row 30 s in, a beat every minute it
+// works), outside(m) the points other devices add. The poll reads the limit `lag` s after each minute and logs the whole
+// percent on change, from two windows (each line twice).
+let seed = 7
+const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
+// model(m) is the model minute m's work runs on; weight[model] how much more or less of the limit one priced US$ of it takes.
+const simulate = ({ rate, cost, outside = () => 0, lag = 37, delay = 0, model = () => OPUS, weight = {} }) => {
+  const start = Date.parse('2026-12-11T08:00:00Z')
+  const rows = [], beatsOut = [], reads = []
+  const costs = Array.from({ length: 300 }, (_, m) => cost(m))
+  let pct = 0, last = -1
+  const usd = { [OPUS]: 0, [SONNET]: 0 }
+  for (let m = 0; m < 300; m++) {
+    const t = start + m * 60_000, c = costs[m]
+    if (c > 0) {
+      rows.push(row(`s${m}`, isoSec(t + 30_000), 'S', 0, 'main', model(m)).replace(/ 0 0 0 0$/, ` 0 ${outFor(c, model(m))} 0 0`))
+      usd[model(m)] += c
+      beatsOut.push(`S A ${isoSec(t + 20_000)}`)
+    }
+    pct += rate * (costs[m - delay] ?? 0) * (weight[model(m - delay)] ?? 1) + outside(m)
+    const v = Math.floor(pct)
+    if (v !== last) {
+      const line = readingLine('A', 'five_hour', '2026-12-11T13:00', t + 60_000 + lag * 1000, v)
+      reads.push(line, line)
+      last = v
+    }
+  }
+  writeFileSync(join(SD, 'ledger'), rows.join('\n') + '\n')
+  writeFileSync(join(SD, 'beats'), beatsOut.join('\n') + '\n')
+  writeFileSync(join(SD, 'readings'), reads.join('\n') + '\n')
+  return { ...spansOf('A', '2026-12-11T13:30:00'), usd }
+}
+const RATE = 1.6
+const work5h = (m) => (m % 37 < 4 ? 0 : 0.05 + 0.3 * rand())
+// The bar moves two minutes after the work that caused it (poll and ledger lag), so each pause in work starts with a
+// run of no-local-use pairs that carries the last minutes' rise; the span must keep it.
+// The work mixes Opus and Sonnet, the share of Sonnet changing by 37-minute cycle; Sonnet takes 0.8 x the limit per priced
+// US$. The factors are normalised, so the effective rates (rate x factor, what sessionShare uses) must keep their 0.8
+// ratio and the cost-weighted effective rate must equal the true one.
+const SONNET_W = 0.8
+const share = [2, 5, 8]
+const mixModel = (m) => ((m * 7) % 10 < share[Math.floor(m / 37) % 3] ? SONNET : OPUS)
+const fit = simulate({ rate: RATE, cost: work5h, delay: 3, model: mixModel, weight: { [SONNET]: SONNET_W } })
+const eff = (f, m) => f.rate * factorOf(f, m === OPUS ? 'opus' : 'sonnet')
+const usdTotal = fit.usd[OPUS] + fit.usd[SONNET]
+const trueRate = (RATE * (fit.usd[OPUS] + SONNET_W * fit.usd[SONNET])) / usdTotal
+const gotRate = (eff(fit, OPUS) * fit.usd[OPUS] + eff(fit, SONNET) * fit.usd[SONNET]) / usdTotal
+check('the fit recovers a hand-made rate and the Sonnet to Opus ratio under whole-percent readings and a 37 s poll lag', fit.kept >= 8 && Math.abs(eff(fit, SONNET) / eff(fit, OPUS) / SONNET_W - 1) < 0.1 && Math.abs(gotRate / trueRate - 1) < 0.05, { fit, trueRate, gotRate })
+// Outside use: 30 minutes of it alone (pure outside pairs, 30 points), then three 15-minute stretches on top of local use
+// (spans mixed with it, 27 points). Either one left in raises the rate by more than 5%.
+const OUT_ALONE = (m) => m >= 100 && m < 130
+const OUT_MIXED = (m) => [40, 160, 240].some(s => m >= s && m < s + 15)
+const mixed = simulate({ rate: RATE, cost: (m) => (OUT_ALONE(m) ? 0 : work5h(m)), outside: (m) => (OUT_ALONE(m) ? 1 : OUT_MIXED(m) ? 0.6 : 0) })
+check('outside use alone and mixed into spans leaves the rate within 5%, so a figure within the gap limit', mixed !== undefined && mixed.kept >= 8 && Math.abs(eff(mixed, OPUS) - RATE) / RATE < 0.05, mixed)
+
+// The real data path: files through SPANS_AWK and WINDOW_AWK into sessionShare. Ten 20-minute spans, each a rise of 6
+// points for US$ 3 of Opus (rate 2), sessions S and T taking turns; between spans 5 and 6, 4 points of outside use with no
+// local row; a row of another account inside span 2. S's share is its own US$ 15 x 2 = 30, never the bar (64) split.
+{
+  const start = Date.parse('2026-12-11T08:00:00Z')
+  const rows = [], beatsOut = [], reads = []
+  let t = start, v = 0
+  reads.push(readingLine('A', 'five_hour', '2026-12-11T13:00', t, 0))
+  for (let i = 0; i < 10; i++) {
+    if (i === 5) {
+      t += 10 * 60_000; v += 4
+      reads.push(readingLine('A', 'five_hour', '2026-12-11T13:00', t, v))
+    }
+    const sid = i % 2 ? 'T' : 'S', at = t + 10 * 60_000
+    rows.push(`r${i} ${isoSec(at)} ${OPUS} ${sid} main 0 ${outFor(3)} 0 0`)
+    beatsOut.push(`${sid} A ${isoSec(at - 30_000)}`)
+    if (i === 2) {
+      rows.push(`o${i} ${isoSec(at + 60_000)} ${OPUS} Z main 0 ${outFor(50)} 0 0`)
+      beatsOut.push(`Z B ${isoSec(at + 50_000)}`)
+    }
+    t += 20 * 60_000; v += 6
+    reads.push(readingLine('A', 'five_hour', '2026-12-11T13:00', t, v))
+  }
+  writeFileSync(join(SD, 'ledger'), rows.join('\n') + '\n')
+  writeFileSync(join(SD, 'beats'), beatsOut.join('\n') + '\n')
+  writeFileSync(join(SD, 'readings'), reads.join('\n') + '\n')
+  const cal = spansOf('A', '2026-12-11T12:00:00')
+  const out = execFileSync('env', ['LC_ALL=C', 'awk', ...SL, '-v', 'SID=S', '-v', 'ACC=A', '-v', 'UPTO=2026-12-11T12:00:00', '-v', `BEATS=${join(SD, 'beats')}`, '-v', `BEATS1=${join(SD, 'beats.1')}`, '-v', 'LIM=five_hour,2026-12-11T08:00:00,', WINDOW_AWK, join(SD, 'ledger')]).toString()
+  const share = sessionShare(v, parseWindows(out, { five_hour: 'k' }), cal)
+  check('real files: S\'s share is its own cost times the fitted rate (15 x 2 = 30)', cal?.kept === 10 && Math.abs(cal.rate - 2) < 1e-9 && share !== undefined && Math.abs(share.pct - 30) < 1e-9, { cal, share })
+}
 
 rmSync(work, { recursive: true })

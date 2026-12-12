@@ -9,13 +9,17 @@ export type Scan = { agentMs: number; turns: number; tokens: Tokens; compactions
 export type RateLimit = { kind: string; percentUsed: number; resetsAt?: string; ofWeekly?: number; label?: string }
 // One model's sums over a period and source, from the models ledger (hooks/models.ts); dollars are worked out when drawn.
 export type ModelRow = Tokens & { period: 'day' | 'week' | 'month' | 'all'; source: 'all' | 'main' | 'sub'; model: string; sessions: number }
-// One limit window's tokens for one model and class, from the window query (hooks/models.ts WINDOW_AWK); key is the
-// window's resetsAt to the minute. Classes: selfT this session tagged to this account, selfU this session untagged,
-// acctT any session tagged to this account, otherU other sessions untagged.
-export type WindowUse = Tokens & { kind: string; key: string; cls: 'selfT' | 'selfU' | 'acctT' | 'otherU'; model: string }
-// Rule 6 in hooks/models.ts, per limit window: the time of the account's first local ledger row and the highest polled
-// reading taken before it (absent when there was none).
-export type LocalStart = { kind: string; key: string; firstLocal: string; pctBefore?: number }
+// This session's tokens in one limit window for one model and class, from the window query (hooks/models.ts WINDOW_AWK);
+// key is the window's resetsAt to the minute. Classes: selfT tagged to this account, selfU untagged.
+export type WindowUse = Tokens & { kind: string; key: string; cls: 'selfT' | 'selfU'; model: string }
+// The spans query (hooks/models.ts SPANS_AWK): a pair is two readings of one limit window, the second a strict rise of dpct
+// points; a use is this Mac's tokens of one model in a pair (t0 names the pair), cls T tagged to the account, X untagged.
+export type SpanPair = { kind: string; key: string; t0: string; t1: string; dpct: number }
+export type SpanUse = Tokens & { kind: string; key: string; t0: string; cls: 'T' | 'X'; model: string }
+// The fit (hooks/calibrate.ts): rate in percent of the limit per US$ of API-priced use, a factor per model family
+// (absent means 1). Calibration: one limit kind's fit over its kept spans, and the same fit on each time half.
+export type Fit = { rate: number; factors: Record<string, number> }
+export type Calibration = Fit & { kind: string; halves: [Fit, Fit]; kept: number; dropped: number }
 export type Tests = { state: 'pass' | 'fail' | 'stale'; passed?: number; failed?: number }
 // maxTokens: the window /context measures against (the compaction window, which may be under the model's).
 // scanError: why the last transcript read failed, shown on the band instead of silent zeros.
@@ -40,8 +44,8 @@ export type Stats = {
   modelsMore?: boolean
   // This session's use in each of the account's limit windows, read once the models scan has caught up.
   windows?: WindowUse[]
-  // Read with windows: whether the limit had risen before this machine's first use in each window.
-  localStarts?: LocalStart[]
+  // The rate per limit kind (hooks/calibrate.ts), refit at most every 10 minutes; a failed fit keeps the last one.
+  calibration?: Calibration[]
   // This session's tokens priced against the engine's cost, read after a turn's scan: stale when they disagree.
   parity?: { est: number; engine: number; stale: boolean }
   // The models card's filters.

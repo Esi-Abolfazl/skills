@@ -1,8 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { MODELS_SH, WINDOW_AWK } from '../hooks/models'
+import { MODELS_SH, SPANS_AWK, WINDOW_AWK } from '../hooks/models'
 import { brighter, meterColor } from '../hooks/pills'
-import { costOf } from '../hooks/prices'
 import { bandRows, cardX } from './drawn'
 
 const NOW = Date.parse('2026-10-16T12:00:00Z')
@@ -190,12 +189,19 @@ describe('extra weekly limits', () => {
 })
 
 // The share on its real data path: only process I/O, the engine's usage and the clock are mocked. The scan timer runs
-// the scan, the scan runs the window query, the query's output reaches the band and the pane.
+// the scan, the scan runs the window and spans queries, their output reaches the band and the pane.
 describe('session share, scan to screen', () => {
   const done = { exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
   const MODEL = 'claude-opus-5-5'
   const W = (kind: string, cls: string, output: number) => `W ${kind} ${cls} ${MODEL} 0 ${output} 0 0\n`
-  const run = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], extra: string, scanExit = 0) => {
+  // n 20-minute pairs of a kind, each a rise of 6 points over US$ 3 of this Mac's tagged use: rate 2.
+  const P = (kind: string, n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const [t0, t1] = [i, i + 1].map(j => new Date(NOW - 10 * 3_600_000 + j * 1_200_000).toISOString().slice(0, 19))
+      return `P ${kind} k ${t0} ${t1} 6\nU ${kind} k ${t0} T ${MODEL} 0 150000 0 0\n`
+    }).join('')
+  const SPANS = P('five_hour', 10) + P('seven_day', 10)
+  const run = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], extra: string, scanExit = 0, spans = SPANS) => {
     const clock = mock.clock(on as never, { now: NOW })
     const o = on as unknown as (ev: string, fn: (...a: never[]) => unknown) => void
     const argvs: string[][] = []
@@ -210,7 +216,8 @@ describe('session share, scan to screen', () => {
     o('env.get', ((_$: unknown, e: { name: string }) => ({ value: e.name === 'CLAUDE_CODE_ACCOUNT_UUID' ? 'A' : e.name === 'HOME' ? '/home/me' : undefined })) as never)
     o('process.run', ((_$: unknown, e: { argv: string[] }) => {
       argvs.push([...e.argv])
-      const out = e.argv.includes(WINDOW_AWK) ? W('five_hour', 'selfT', 1000) + W('five_hour', 'acctT', 1000) + W('seven_day', 'selfT', 1000) + W('seven_day', 'acctT', 2000) + extra : ''
+      // At rate 2: US$ 7 is 14 points of the 5-hour limit, US$ 5 is 10 points of the 7-day limit
+      const out = e.argv.includes(WINDOW_AWK) ? W('five_hour', 'selfT', 350_000) + W('seven_day', 'selfT', 250_000) + extra : e.argv.includes(SPANS_AWK) ? spans : ''
       return { value: { ...done, exitCode: e.argv[2] === MODELS_SH ? scanExit : 0, stdout: e.argv[2] === MODELS_SH ? '' : out } }
     }) as never)
     await $.session.start({ cwd: '/p', surface: 'desktop', isInteractive: true } as never)
@@ -229,8 +236,8 @@ describe('session share, scan to screen', () => {
     const bars = (await pane.findAll({ type: 'Svg' } as never)) as unknown as { props: { alt: string; source: string } }[]
     const sentence = async (re: RegExp) => (await pane.find({ type: 'Text', text: re } as never)) !== undefined
     const any = await pane.find({ type: 'Text', text: /^This session used/ } as never)
-    const five = await sentence(/^This session used 14% of the 5-hour limit\.$/)
-    const seven = await sentence(new RegExp(`^This session used about ${Math.round((30 * costOf(MODEL, { input: 0, output: 1000, cacheRead: 0, cacheWrite: 0 })!) / costOf(MODEL, { input: 0, output: 2000, cacheRead: 0, cacheWrite: 0 })!)}% of the 7-day limit\\.$`))
+    const five = await sentence(/^This session used about 14% of the 5-hour limit\.$/)
+    const seven = await sentence(/^This session used about 10% of the 7-day limit\.$/)
     const bar5 = bars.find(b => b.props.alt === '5-hour 14% used')?.props.source ?? ''
     await pane.unmount()
     const band = await $.ui.mount({ plugin: 'usage-band', surface: 'desktop', ...BAND } as never)
@@ -248,38 +255,28 @@ describe('session share, scan to screen', () => {
     expect(q).toContain('UPTO=2026-10-16T12:00:00')
     expect(q).toContain('BEATS=/home/me/.claude/usage-band/models/beats')
     expect(q).toContain('BEATS1=/home/me/.claude/usage-band/models/beats.1')
-    expect(q).toContain('READS=/home/me/.claude/usage-band/models/readings')
-    expect(q).toContain('READS1=/home/me/.claude/usage-band/models/readings.1')
     expect(q).toContain('LIM=five_hour,2026-10-16T09:00:00,,2026-10-16T14:00;seven_day,2026-10-11T14:00:00,,2026-10-18T14:00')
+    const f = argvs.find(a => a.includes(SPANS_AWK))!
+    expect(f.slice(0, 3)).toEqual(['env', 'LC_ALL=C', 'awk'])
+    expect(f).toContain('ACC=A')
+    expect(f).toContain('FROM=2026-10-09T12:00:00')
+    expect(f).toContain('UPTO=2026-10-16T12:00:00')
+    expect(f).toContain('READS=/home/me/.claude/usage-band/models/readings')
+    expect(f).toContain('READS1=/home/me/.claude/usage-band/models/readings.1')
     const x = await sources($)
     expect(x.five).toBe(true)
     expect(x.seven).toBe(true)
     expect(x.bar5).toContain(`fill="${brighter(meterColor(14))}"`)
     expect(x.drawn).toContain('class="share"')
-    expect(x.drawn).toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">14%</)
+    expect(x.drawn).toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">≈14%</)
   })
 
-  test('another session\'s untagged use wide enough to leave a range of 5 points or more hides every share', async ($, on) => {
-    const argvs = await run($, on, W('five_hour', 'otherU', 5000) + W('seven_day', 'otherU', 5000))
-    expect(argvs.some(a => a.includes(WINDOW_AWK))).toBe(true)
-    const x = await sources($)
-    expect(x.any).toBeUndefined()
-    expect(x.drawn).not.toContain('class="share"')
-  })
-
-  test('a reading above 0 before the first local row (outside use) hides that limit\'s share; another limit keeps its own', async ($, on) => {
-    await run($, on, 'F five_hour 2026-10-16T10:00:00 3\nF seven_day 2026-10-16T10:00:00 -\n')
+  test('a limit with too few spans for a confident rate has no share; another limit keeps its own', async ($, on) => {
+    await run($, on, '', 0, P('five_hour', 7) + P('seven_day', 10))
     const x = await sources($)
     expect(x.five).toBe(false)
     expect(x.seven).toBe(true)
-    expect(x.drawn).not.toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">14%</)
-  })
-
-  test('outside use on both limits hides the sentence and the band legend', async ($, on) => {
-    await run($, on, 'F five_hour 2026-10-16T10:00:00 3\nF seven_day 2026-10-16T10:00:00 0.5\n')
-    const x = await sources($)
-    expect(x.any).toBeUndefined()
-    expect(x.drawn).not.toContain('class="share"')
+    expect(x.drawn).not.toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">≈14%</)
   })
 
   test('a scan that another run locked out (exit 3) runs no window query', async ($, on) => {

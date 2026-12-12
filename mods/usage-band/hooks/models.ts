@@ -1,4 +1,4 @@
-import type { LocalStart, ModelRow, WindowUse } from '../types'
+import type { ModelRow, SpanPair, SpanUse, WindowUse } from '../types'
 
 // Per-model usage across every session on the machine, read from every transcript under <config>/projects
 // (subagent transcripts included: they are most of the files and most of the other models).
@@ -22,18 +22,14 @@ import type { LocalStart, ModelRow, WindowUse } from '../types'
 //   3. A ledger row of session S at time t gets account A only when S has a beat by A within 90 s of t and no beat by
 //      any other account in that range. A row with no beat there, beats of two accounts, or an hour-only time is
 //      untagged, and untagged is never given an account (no "last account", no nearest-beat guess).
-//   4. A session's share of a limit is exact when the window holds no untagged row and its tagged use equals the
-//      account's tagged use; with no untagged row and other sessions, one priced estimate. Untagged rows leave a priced
-//      range (view.ts sessionShare): below SHARE_RANGE_MAX points wide it shows as one estimate, its midpoint;
-//      wider, the share is hidden. Never a range on screen.
+//   4. A session's share of a limit is its own tagged rows priced at API rates times the learned rate (hooks/calibrate.ts),
+//      never the bar divided among local sessions: use the ledger cannot see (claude.ai, the phone, another machine) is in
+//      the bar. The rate comes from many spans of the bar's rise against this Mac's use, with outside-use pairs left out
+//      and spans that rose more than this Mac's use explains dropped. Own untagged rows leave a range (view.ts
+//      sessionShare): within the gap limit it shows as one estimate, its midpoint; wider, the share is hidden. Never a
+//      range on screen, and never a figure without the ≈: no local check proves the bar holds no outside use.
 //   5. "default" is the tag of a window with no account id: a stand-in, not an account. It is never the same account as
 //      a real id, so a row tagged one way against a query for the other counts as untagged.
-//   6. Use the ledger cannot see (claude.ai, the phone, another machine) raises the percent too, and the split would credit it
-//      to local sessions. Local use of a window starts at the earlier of its first local row of the account (tagged or
-//      untagged) and the account's first beat in it: a row's time is when its response ended, but the limit counts the
-//      request from its start, and a beat is written at turn start, before any request. A reading above 0 taken strictly
-//      before that start proves outside use: the share is hidden. No reading before it proves nothing (the share stays).
-//      Outside use after local use started is not seen.
 // shortcut: no pruning (about 100 bytes a message, 13 MB at 130k messages); prune rows older than a year when the ledger passes 100 MB.
 // shortcut: macOS stat (-f); the mod is built and tested on macOS only.
 
@@ -140,45 +136,32 @@ export const isoSec = (ms: number) => new Date(ms).toISOString().slice(0, 19)
 export const beatLine = (session: string, account: string, at: number) => `${session} ${account} ${isoSec(at)}`
 export const readingLine = (account: string, kind: string, key: string, at: number, pct: number) => `${account} ${kind} ${key} ${isoSec(at)} ${pct}`
 
-// One limit window's use by class and model (rules 3, 4 and 6 above). -v SID ACC UPTO SLACK BEAT_S (BEAT_SLACK_S, BEAT_MS / 1000) BEATS BEATS1 (beats and beats.1), READS READS1
-// (readings and readings.1), and LIM: per limit "kind,start,prefix,key" joined by ";", start the window's first second, prefix
-// the model ids it counts ("" for all), key its windowKey.
-// A row's account: the one account with beats of the row's session within SLACK s of its time. Beats are indexed by
-// session and minute, so a row looks at the few minutes around it, never at every beat. A tag of
-// "default" against a real ACC (or the reverse) is not a match and not another account: the row is untagged.
-// Classes: selfT (this session, ACC), selfU (this session, untagged), acctT (ACC, any session), otherU (other
-// sessions, untagged). Rows of another account count nowhere. Rows after UPTO (the scan's start) are left out:
-// files read after it may not be in the ledger yet.
-// BF (ACC's first beat in the window) counts from BEAT_S + SLACK before it: the turn.start beat precedes the request that
-// opens a window, and the window's start is rounded to the minute.
-// Output: W kind class model in out cacheRead cacheWrite. Per limit with a local row (ACC's or untagged, any session):
-// F kind firstLocalTime pctBefore. firstLocalTime is the earlier of that row and ACC's first beat in the window (rule 6);
-// pctBefore the highest reading of ACC for that kind and key taken strictly before it, "-" when there is none.
-export const WINDOW_AWK = String.raw`function secs(t,   y, m, mp, era, yoe, doe) {
+// Shared by WINDOW_AWK and SPANS_AWK, so both tag a row the same way (rules 3 and 5). Inputs: LO and HI (seconds; beats
+// outside them are not loaded), SLACK, BEATS, BEATS1, ACC. A consumer sets LO and HI, then calls loadBeats() in BEGIN.
+// Beats are indexed by session and minute, so a row looks at the few minutes around it, never at every beat.
+// rowTag() reads the current ledger row: ACC, "" (untagged) or another account. A tag of "default" against a real ACC
+// (or the reverse) is not a match and not another account: the row is untagged.
+// secs(): macOS awk has no mktime.
+export const TAG_AWK = String.raw`function secs(t,   y, m, mp, era, yoe, doe) {
   y = substr(t, 1, 4) + 0; m = substr(t, 6, 2) + 0
   if (m <= 2) y--
   era = int(y / 400); yoe = y - era * 400; mp = (m + 9) % 12
   doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + int((153 * mp + 2) / 5) + substr(t, 9, 2) - 1
   return (era * 146097 + doe - 719468) * 86400 + substr(t, 12, 2) * 3600 + substr(t, 15, 2) * 60 + substr(t, 18, 2)
 }
-function add(k, c,   key) { key = LK[k] SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9 }
-BEGIN {
-  nl = split(LIM, ls, ";")
-  for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; KEY[k] = f[4]; if (k == 1 || f[2] < MIN) MIN = f[2] }
-  if (nl > 0) { lo = secs(MIN) - BEAT_S - SLACK; hi = secs(UPTO) + SLACK }
-  nf = 2; fl[1] = BEATS1; fl[2] = BEATS
-  for (j = 1; nl > 0 && j <= nf; j++) {
+function loadBeats(   fl, j, rec, f, t, k) {
+  fl[1] = BEATS1; fl[2] = BEATS
+  for (j = 1; j <= 2; j++) {
     while ((getline rec < fl[j]) > 0) {
       if (split(rec, f, " ") < 3 || length(f[3]) < 19) continue
       t = secs(f[3])
-      if (t < lo || t > hi) continue
+      if (t < LO || t > HI) continue
       k = f[1] SUBSEP int(t / 60); B[k] = B[k] t " " f[2] " "
-      if (f[2] == ACC) for (k = 1; k <= nl; k++) if (t >= secs(LS[k]) - BEAT_S - SLACK && (!(k in BF) || t < BT[k])) { BF[k] = f[3]; BT[k] = t }
     }
     close(fl[j])
   }
 }
-nl > 0 && $2 >= MIN && $2 <= UPTO {
+function rowTag(   tag, x, b, k, n, e, i) {
   tag = ""
   if (length($2) >= 19) {
     x = secs($2)
@@ -191,28 +174,86 @@ nl > 0 && $2 >= MIN && $2 <= UPTO {
     if (tag == "?") tag = ""
   }
   if (tag != "" && (tag == "default") != (ACC == "default")) tag = ""
-  if (tag != "" && tag != ACC) next
-  for (k = 1; k <= nl; k++) {
-    if ($2 < LS[k] || (LP[k] != "" && index($3, LP[k]) != 1)) continue
-    if (!(k in FIRST) || $2 < FIRST[k]) FIRST[k] = $2
-    if (tag == ACC) { add(k, "acctT"); if ($4 == SID) add(k, "selfT") }
-    else add(k, $4 == SID ? "selfU" : "otherU")
-  }
+  return tag
 }
-END {
-  for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key], O[key], R[key], Wr[key] }
-  for (k = 1; k <= nl; k++) if ((k in FIRST) && (k in BF) && BF[k] < FIRST[k]) FIRST[k] = BF[k]
+`
+
+// This session's use in each limit window, by class and model (rules 3 to 5 above). -v SID ACC UPTO SLACK BEATS BEATS1
+// (beats and beats.1), and LIM: per limit "kind,start,prefix,key" joined by ";", start the window's first second, prefix
+// the model ids it counts ("" for all), key its windowKey.
+// Classes: selfT (tagged ACC), selfU (untagged). Rows of another account or another session count nowhere. Rows after
+// UPTO (the scan's start) are left out: files read after it may not be in the ledger yet.
+// Output: W kind class model in out cacheRead cacheWrite.
+export const WINDOW_AWK = TAG_AWK + String.raw`function add(k, c,   key) { key = LK[k] SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9 }
+BEGIN {
+  nl = split(LIM, ls, ";")
+  for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; if (k == 1 || f[2] < MIN) MIN = f[2] }
+  if (nl > 0) { LO = secs(MIN) - SLACK; HI = secs(UPTO) + SLACK; loadBeats() }
+}
+nl > 0 && $4 == SID && $2 >= MIN && $2 <= UPTO {
+  tag = rowTag()
+  if (tag != "" && tag != ACC) next
+  for (k = 1; k <= nl; k++) if ($2 >= LS[k] && (LP[k] == "" || index($3, LP[k]) == 1)) add(k, tag == ACC ? "selfT" : "selfU")
+}
+END { for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key], O[key], R[key], Wr[key] } }`
+
+// The rise of each limit against this Mac's use, for the fit (hooks/calibrate.ts). -v ACC SLACK BEATS BEATS1 READS READS1
+// (readings and readings.1), FROM and UPTO (the 7 days the fit reads, UPTO the scan's start), KINDS: per limit kind
+// "kind,prefix" joined by ";", prefix as in WINDOW_AWK's LIM.
+// Readings hold duplicates and lines out of order (several windows log the same limit), so each kind and key is sorted by
+// time first. A pair is two readings where the second is a strict rise over the last one kept: an equal or lower value is
+// skipped, and the pair starts at the time its lower value was first seen (readings are logged on change).
+// A ledger row goes to the pair whose (t0, t1] holds its time. Hour-only rows predate the readings log and go nowhere.
+// Output: P kind key t0 t1 dpct per pair (with or without local use); U kind key t0 class model in out cacheRead
+// cacheWrite, class T (tagged ACC) or X (untagged). Rows of another account count nowhere.
+export const SPANS_AWK = TAG_AWK + String.raw`BEGIN {
+  LO = secs(FROM) - SLACK; HI = secs(UPTO) + SLACK; loadBeats()
+  nk = split(KINDS, ks, ";")
+  for (i = 1; i <= nk; i++) { split(ks[i], f, ","); PFX[f[1]] = f[2] }
   rf[1] = READS1; rf[2] = READS
   for (j = 1; j <= 2; j++) {
     if (rf[j] == "") continue
     while ((getline rec < rf[j]) > 0) {
-      if (split(rec, f, " ") < 5 || f[1] != ACC) continue
-      for (k = 1; k <= nl; k++) if ((k in FIRST) && f[2] == LK[k] && f[3] == KEY[k] && f[4] < FIRST[k] && (!(k in PB) || f[5] + 0 > PB[k])) PB[k] = f[5] + 0
+      if (split(rec, f, " ") < 5 || f[1] != ACC || !(f[2] in PFX) || f[4] < FROM || f[4] > UPTO) continue
+      g = f[2] SUBSEP f[3]; n = ++RN[g]; RT[g, n] = f[4]; RV[g, n] = f[5] + 0
     }
     close(rf[j])
   }
-  for (k = 1; k <= nl; k++) if (k in FIRST) print "F", LK[k], FIRST[k], (k in PB) ? PB[k] : "-"
-}`
+  for (g in RN) {
+    for (i = 2; i <= RN[g]; i++) {
+      t = RT[g, i]; v = RV[g, i]
+      for (m = i - 1; m >= 1 && (RT[g, m] > t || (RT[g, m] == t && RV[g, m] > v)); m--) { RT[g, m + 1] = RT[g, m]; RV[g, m + 1] = RV[g, m] }
+      RT[g, m + 1] = t; RV[g, m + 1] = v
+    }
+    split(g, kk, SUBSEP)
+    pt = RT[g, 1]; pv = RV[g, 1]
+    for (i = 2; i <= RN[g]; i++) if (RV[g, i] > pv) {
+      n = ++NP[kk[1]]; P0[kk[1], n] = pt; P1[kk[1], n] = RT[g, i]; PK[kk[1], n] = kk[2]; PD[kk[1], n] = RV[g, i] - pv
+      pt = RT[g, i]; pv = RV[g, i]
+    }
+  }
+  for (k in NP) {
+    for (i = 2; i <= NP[k]; i++) {
+      a0 = P0[k, i]; a1 = P1[k, i]; ak = PK[k, i]; ad = PD[k, i]
+      for (m = i - 1; m >= 1 && P0[k, m] > a0; m--) { P0[k, m + 1] = P0[k, m]; P1[k, m + 1] = P1[k, m]; PK[k, m + 1] = PK[k, m]; PD[k, m + 1] = PD[k, m] }
+      P0[k, m + 1] = a0; P1[k, m + 1] = a1; PK[k, m + 1] = ak; PD[k, m + 1] = ad
+    }
+    for (i = 1; i <= NP[k]; i++) print "P", k, PK[k, i], P0[k, i], P1[k, i], PD[k, i]
+  }
+}
+length($2) >= 19 && $2 > FROM && $2 <= UPTO {
+  tag = rowTag()
+  if (tag != "" && tag != ACC) next
+  c = tag == ACC ? "T" : "X"
+  for (k in NP) {
+    if (PFX[k] != "" && index($3, PFX[k]) != 1) continue
+    lo = 1; hi = NP[k]; p = 0
+    while (lo <= hi) { m = int((lo + hi) / 2); if (P0[k, m] < $2) { p = m; lo = m + 1 } else hi = m - 1 }
+    if (p == 0 || $2 > P1[k, p]) continue
+    key = k SUBSEP p SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9
+  }
+}
+END { for (key in I) { split(key, a, SUBSEP); print "U", a[1], PK[a[1], a[2]], P0[a[1], a[2]], a[3], a[4], I[key], O[key], R[key], Wr[key] } }`
 
 // $1 log file (beats, readings), $2 cutoff (YYYY-MM-DDTHH:MM:SS), $3 size in bytes below which nothing is done, $4 the field
 // holding a line's time. Rotation, never a rewrite: windows append to the file by name without a lock, so the file is only
@@ -231,7 +272,7 @@ export const PRUNE_TURNS_SH = String.raw`find "$1" -maxdepth 1 -type f \( -name 
 export const LOG_PRUNE_BYTES = 1_000_000
 export const LOG_KEEP_MS = 8 * 86_400_000
 
-const CLASSES = ['selfT', 'selfU', 'acctT', 'otherU'] as const
+const CLASSES = ['selfT', 'selfU'] as const
 // keys: each kind's window key, so a kept result is never read against a later window.
 export function parseWindows(stdout: string, keys: Record<string, string>): WindowUse[] {
   const rows: WindowUse[] = []
@@ -243,15 +284,17 @@ export function parseWindows(stdout: string, keys: Record<string, string>): Wind
   return rows
 }
 
-export function parseLocalStarts(stdout: string, keys: Record<string, string>): LocalStart[] {
-  const out: LocalStart[] = []
+// The spans query's output (SPANS_AWK) for the fit.
+export function parseSpans(stdout: string): { pairs: SpanPair[]; uses: SpanUse[] } {
+  const pairs: SpanPair[] = []
+  const uses: SpanUse[] = []
   for (const line of stdout.split('\n')) {
-    const [tag, kind, first, pb] = line.trim().split(' ')
-    if (tag !== 'F' || kind === undefined || first === undefined || keys[kind] === undefined) continue
-    const pct = Number(pb)
-    out.push({ kind, key: keys[kind]!, firstLocal: first, ...(pb !== '-' && Number.isFinite(pct) ? { pctBefore: pct } : {}) })
+    const f = line.trim().split(' ')
+    if (f[0] === 'P' && f.length === 6 && Number(f[5]) > 0) pairs.push({ kind: f[1]!, key: f[2]!, t0: f[3]!, t1: f[4]!, dpct: Number(f[5]) })
+    else if (f[0] === 'U' && f.length === 10 && (f[4] === 'T' || f[4] === 'X'))
+      uses.push({ kind: f[1]!, key: f[2]!, t0: f[3]!, cls: f[4], model: f[5]!, input: Number(f[6]) || 0, output: Number(f[7]) || 0, cacheRead: Number(f[8]) || 0, cacheWrite: Number(f[9]) || 0 })
   }
-  return out
+  return { pairs, uses }
 }
 
 export const PERIODS = ['day', 'week', 'month', 'all'] as const

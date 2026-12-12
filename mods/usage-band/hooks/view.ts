@@ -2,7 +2,8 @@
 // engine's usage. Pure, so tests can drive it without an engine.
 import type { SessionUsage } from 'claude-code'
 
-import type { ModelRow, RateLimit, Stats, Tokens, WindowUse } from '../types'
+import type { Calibration, Fit, ModelRow, RateLimit, Stats, Tokens, WindowUse } from '../types'
+import { CONFIDENT_SPANS, factorOf, familyOf } from './calibrate'
 import { costOf } from './prices'
 import { fmtSpan, fmtTokens, level, windowMark, windowSpan } from './pills'
 import { isoSec } from './models'
@@ -10,8 +11,8 @@ import type { Alert, Column, Pill, Seg } from './pills'
 
 export type Detail = 0 | 1 | 2
 
-// This session's share of a limit, in percent of the limit: exact (the bar's own percent) or one priced estimate.
-export type Share = { pct: number; exact: boolean }
+// This session's share of a limit, in percent of the limit: always an estimate (hooks/models.ts rule 4).
+export type Share = { pct: number }
 // stale: a reading kept from before this session's first reply; its pace is not projected.
 export type Limit = { kind: string; label?: string; pct: number; left?: number; mark?: number; fullIn?: number; alert?: Alert; stale?: boolean; session?: Share }
 
@@ -84,44 +85,54 @@ export function windowSpec(limits: RateLimit[]): { lim: string; keys: Record<str
   return { lim: parts.join(';'), keys }
 }
 
-const tokensOf = (t: Tokens) => t.input + t.output + t.cacheRead + t.cacheWrite
-// The owner's call of 2026-12-11: a low range below 5 points may show as ≈ (its midpoint); 5 or more hides the share.
+// The spans query's KINDS argument: each limit kind and the model prefix it counts.
+export const spanKinds = () => Object.entries(LIMIT_MODELS).map(([k, p]) => `${k},${p}`).join(';')
+
+// The owner's call of 2026-12-11: no gap of 5 points or more is shown as one figure.
 export const SHARE_RANGE_MAX = 5
-// One value or none. Rows with no account tag (selfU, otherU) leave the split unknown within a range: low counts other
-// sessions' untagged rows as ACC's use (this session's own untagged rows are ACC's too if they are anyone's here, so they
-// never add to another session's share), high counts this session's own untagged rows as its own and other sessions' as
-// another account's. Rule 4 in hooks/models.ts decides exact; each class is priced (price stands in for a model's weight on the limit).
-// pctBefore: the highest reading before the window's first local row (rule 6); above 0, outside use is in the percent.
-export function sessionShare(pct: number, rows: WindowUse[], pctBefore?: number): Share | undefined {
-  if (pctBefore !== undefined && pctBefore > 0) return undefined
-  const sum = (f: (t: Tokens, model: string) => number | undefined) => {
-    const n = { selfT: 0, selfU: 0, acctT: 0, otherU: 0 }
-    for (const r of rows) {
-      const v = f(r, r.model)
-      if (v === undefined) return undefined
-      n[r.cls] += v
-    }
-    return n
+// The widest gap (between the low and high of own untagged use, or between the two time halves' figures) that still shows.
+export const gapLimit = (figure: number) => Math.min(SHARE_RANGE_MAX, Math.max(1, 0.15 * figure))
+// A family above this part of the session's cost with a factor of 0 hides the share: its weight is unknown, not nothing.
+const ZERO_FACTOR_SHARE = 0.05
+
+// One value or none: this session's own rows priced at API rates times the learned rate (hooks/calibrate.ts) and its
+// family's factor. Never the bar divided among this Mac's sessions: use from another Mac, the phone or claude.ai is in
+// the bar but not in the ledger, so a split would credit it to local sessions. Own untagged rows (selfU) leave a range:
+// low counts them as another account's, high as this one's; the midpoint shows while the range is within gapLimit.
+// Hidden: no confident rate, the two time halves too far apart, a figure above the bar + 1, a family with a factor of 0,
+// an unpriced model, or no own tagged use.
+export function sessionShare(pct: number, rows: WindowUse[], cal?: Calibration): Share | undefined {
+  if (cal === undefined || cal.kept < CONFIDENT_SPANS) return undefined
+  const own: { cls: WindowUse['cls']; family: string; usd: number }[] = []
+  for (const r of rows) {
+    const usd = costOf(r.model, r)
+    if (usd === undefined) return undefined
+    own.push({ cls: r.cls, family: familyOf(r.model), usd })
   }
-  const t = sum(tokensOf)!
-  if (t.acctT <= 0) return undefined
-  const untagged = t.selfU > 0 || t.otherU > 0
-  if (!untagged && t.selfT === t.acctT) return { pct, exact: true }
-  // A model with no price leaves the split unknown: no line rather than a skewed one.
-  const c = sum((x, model) => costOf(model, x))
-  // No priced use of its own in the window: nothing to show for this session.
-  if (c === undefined || c.acctT <= 0 || c.selfT <= 0) return undefined
-  if (!untagged) return { pct: (pct * c.selfT) / c.acctT, exact: false }
-  const low = (pct * c.selfT) / (c.acctT + c.otherU)
-  const high = (pct * (c.selfT + c.selfU)) / (c.acctT + c.selfU)
-  return high - low < SHARE_RANGE_MAX ? { pct: (low + high) / 2, exact: false } : undefined
+  const total = own.reduce((n, o) => n + o.usd, 0)
+  if (!own.some(o => o.cls === 'selfT' && o.usd > 0)) return undefined
+  const byFamily = new Map<string, number>()
+  for (const o of own) byFamily.set(o.family, (byFamily.get(o.family) ?? 0) + o.usd)
+  for (const [family, usd] of byFamily) if (usd > ZERO_FACTOR_SHARE * total && factorOf(cal, family) === 0) return undefined
+  const range = (f: Fit) => {
+    const at = (cls: WindowUse['cls']) => own.filter(o => o.cls === cls).reduce((n, o) => n + o.usd * f.rate * factorOf(f, o.family), 0)
+    const low = at('selfT')
+    return { low, high: low + at('selfU') }
+  }
+  const full = range(cal)
+  const figure = (full.low + full.high) / 2
+  if (full.high - full.low > gapLimit(figure) || figure > pct + 1) return undefined
+  const [a, b] = cal.halves.map(h => {
+    const r = range(h)
+    return (r.low + r.high) / 2
+  })
+  return Math.abs(a! - b!) > gapLimit(figure) || Math.abs(figure - (a! + b!) / 2) > gapLimit(figure) ? undefined : { pct: figure }
 }
 
-// The one wording of a share's figure. legend (band): "14%", "≈9%", "<1%". words (tooltip, pane): "14%", "about 9%", "less than 1%".
+// The one wording of a share's figure. legend (band): "≈9%", "<1%". words (tooltip, pane): "about 9%", "less than 1%".
 export function shareFigure(s: Share, form: 'legend' | 'words'): string {
   const n = Math.round(s.pct)
   if (s.pct < 0.5) return form === 'legend' ? '<1%' : 'less than 1%'
-  if (s.exact) return `${n}%`
   return form === 'legend' ? `≈${n}%` : `about ${n}%`
 }
 
@@ -234,8 +245,7 @@ export function buildView(s: Stats, usage: SessionUsage, now: number): View {
     if (s.modelsMore || r?.resetsAt === undefined || s.windows === undefined) return l
     const key = windowKey(r.resetsAt)
     const rows = s.windows.filter(w => w.kind === l.kind && w.key === key)
-    const before = s.localStarts?.find(w => w.kind === l.kind && w.key === key)?.pctBefore
-    const session = rows.length > 0 ? sessionShare(l.pct, rows, before) : undefined
+    const session = rows.length > 0 ? sessionShare(l.pct, rows, s.calibration?.find(c => c.kind === l.kind)) : undefined
     return session ? { ...l, session } : l
   }
   const limits = [readLimit(live, 'five_hour', now), readLimit(live, 'seven_day', now)].map(l =>

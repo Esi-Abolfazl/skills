@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
-import type { RateLimit, Stats } from '../types'
+import type { Calibration, RateLimit, Stats } from '../types'
 import { FABLE, bandSvg, brighter, bandText, bandWidth, fmtSpan, fmtTokens, meterColor, slotPx } from './pills'
 import { NO_SCAN, SCAN_AWK, SCAN_SH, parseScan } from './scan'
 import { isCode, isTestCommand, testOutcome } from './testrun'
@@ -9,9 +9,10 @@ import { ACCENT } from './cells'
 import { PANEL_PAD, SLOT_UNDER, STRIP_PX, FRAME_USAGE, lookOf, panelSvg, parseFrameArgs, parseFrameFile, pickWithLabel } from './account'
 import type { Frames } from './account'
 import { VERSION } from './version'
-import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, WINDOW_AWK, beatLine, isoSec, parseLocalStarts, parseQuery, parseWindows, readingLine, windowStarts } from './models'
+import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, SPANS_AWK, WINDOW_AWK, beatLine, isoSec, parseQuery, parseSpans, parseWindows, readingLine, windowStarts } from './models'
+import { calibrate } from './calibrate'
 import { costOf, stale as pricesStale } from './prices'
-import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, windowKey, windowLabel, windowSpec } from './view'
+import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, spanKinds, windowKey, windowLabel, windowSpec } from './view'
 
 type ClientEl = (p: { key: string; module: string; props: unknown; width: string; height?: string }) => never
 type SvgEl = (p: { source: string; width: number; height: number; alt: string }) => never
@@ -224,7 +225,7 @@ async function pollLimits($: EngineInterface) {
   }
 }
 
-// The readings log (hooks/models.ts rule 6): a window's first reading, then a changed percent. A reload forgets what was
+// The readings log (hooks/models.ts SPANS_AWK reads it for the rate): a window's first reading, then a changed percent. A reload forgets what was
 // written and may write one duplicate.
 const written = new Map<string, number>()
 async function logReadings($: EngineInterface, limits: RateLimit[], now: number) {
@@ -271,10 +272,12 @@ async function scanModels($: EngineInterface, parity = false) {
       if (check !== undefined) parityWanted = false
       // Only after a scan that read everything: a locked-out or partial one leaves the ledger behind, so the old windows stay.
       const found = r.exitCode === 0 && !more ? await sessionWindows($, dir, started) : undefined
+      const calibration = r.exitCode === 0 && !more ? await fitRates($, dir, started) : undefined
+      if (calibration !== undefined) lastCalibration = calibration
       // An idle run that finds the same figures redraws nothing.
-      const key = `${q.stdout}|${more}|${JSON.stringify(found)}`
+      const key = `${q.stdout}|${more}|${JSON.stringify(found)}|${JSON.stringify(lastCalibration)}`
       if (key !== lastQuery || check !== undefined)
-        await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: more, modelsError: undefined, ...(check !== undefined ? { parity: check } : {}), ...(found !== undefined ? { windows: found.windows, localStarts: found.localStarts } : {}) }))
+        await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: more, modelsError: undefined, ...(check !== undefined ? { parity: check } : {}), ...(found !== undefined ? { windows: found } : {}), ...(calibration !== undefined ? { calibration } : {}) }))
       lastQuery = key
       if (!more) break
     }
@@ -296,14 +299,30 @@ const pruneLogs = async ($: EngineInterface, dir: string) => {
 // This session's use in each of the account's current limit windows (WINDOW_AWK). end: the scan's start time.
 // A failed query is empty, not "unchanged": a share from an older reading must not stay on screen.
 async function sessionWindows($: EngineInterface, dir: string, end: number) {
-  const none = { windows: [], localStarts: [] }
+  const none: never[] = []
   const usage = await $.session.usage().catch(() => undefined)
   if (usage === undefined) return none
   const now = await $.clock.now()
   const { lim, keys } = windowSpec(liveLimits(await load($), usage, now).limits)
   if (lim === '') return none
-  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEAT_S=${BEAT_MS / 1000}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger`])
-  return q.exitCode === 0 ? { windows: parseWindows(q.stdout, keys), localStarts: parseLocalStarts(q.stdout, keys) } : none
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger`])
+  return q.exitCode === 0 ? parseWindows(q.stdout, keys) : none
+}
+// The rate per limit kind (hooks/calibrate.ts) from the last FIT_DAYS of readings, at most every CALIBRATE_MS, and at once
+// when the account changes. undefined keeps the last one: a failed run, or one too soon after the last.
+const CALIBRATE_MS = 600_000
+const FIT_DAYS = 7
+let calibrated = { at: Number.NEGATIVE_INFINITY, acc: '' }
+let lastCalibration: Calibration[] | undefined
+async function fitRates($: EngineInterface, dir: string, end: number): Promise<Calibration[] | undefined> {
+  const [now, acc] = [await $.clock.now(), await accountTag($)]
+  if (acc === calibrated.acc && now - calibrated.at < CALIBRATE_MS) return undefined
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `ACC=${acc}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `FROM=${isoSec(end - FIT_DAYS * 86_400_000)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `KINDS=${spanKinds()}`, SPANS_AWK, `${dir}/ledger`], { timeoutMs: 120_000 })
+  // Another account's rate must not stay on screen: a failed run after a switch clears it.
+  if (q.exitCode !== 0) return acc === calibrated.acc ? undefined : []
+  calibrated = { at: now, acc }
+  const { pairs, uses } = parseSpans(q.stdout)
+  return calibrate(pairs, uses)
 }
 // This session's priced ledger rows against the engine's own cost: a gap means the price table is stale (or a model is unpriced).
 async function sessionParity($: EngineInterface, dir: string) {
@@ -322,10 +341,10 @@ async function sessionParity($: EngineInterface, dir: string) {
 const appendLine = async ($: EngineInterface, file: string, line: string) => {
   await $.process.run(['/bin/sh', '-c', APPEND_SH, 'sh', file, line])
 }
-// A window with no account id tags its beats "default": a stand-in, not an account (WINDOW_AWK rule 5).
+// A window with no account id tags its beats "default": a stand-in, not an account (TAG_AWK).
 const accountTag = async ($: EngineInterface) => (await accountId($)) || 'default'
 const modelsDir = async ($: EngineInterface) => `${await configDir($)}/usage-band/models`
-// Heartbeats tie ledger rows to an account (WINDOW_AWK): a row counts for the account whose window beat for its session
+// Heartbeats tie ledger rows to an account (TAG_AWK): a row counts for the account whose window beat for its session
 // within BEAT_SLACK_S of it. Subagents keep writing messages after the turn that started them ends, so a beat follows the
 // session's activity (any step, main or subagent, or tool call), not its turns. A step still streaming counts as activity:
 // its message lands when it ends, however long that takes.
