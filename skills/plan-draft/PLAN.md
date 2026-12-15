@@ -74,7 +74,7 @@ Files, Change (1 to 2 lines), plus a constraint/ordering note only when load-bea
 
 - [ ] **Z1. Simplify**: one pass for reuse, simplification, efficiency, altitude; then fix
   - Up to 200 changed lines: the session itself. Above: one reviewer subagent, all four angles
-- [ ] **Z2. Test coverage**: tests for real behavior and failure modes, not lines
+- [ ] **Z2. Test coverage**: extend existing tests first; new tests only for uncovered risks, within the project's test policy
 - [ ] **Z3. Docs surface**: every doc the change touches or makes stale (`project-documents`)
 
 ## 4. Definition of done

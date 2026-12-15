@@ -174,13 +174,14 @@ transcribe the code itself: the executor reads the file at run time.
 **Every plan ends with three standing tasks**, after the implementation tasks:
 
 - **Simplify**: one review pass over the changed code for reuse, simplification, efficiency and altitude (root cause, not a patch), then apply the fixes. Up to 200 changed lines: the session does the pass itself. Above that: one read-only reviewer subagent on the strongest model gets all four angles in one brief. Never one agent per angle (a skill such as `/simplify` that launches four pays the start-up context and the diff four times).
-- **Test coverage**: tests for real behavior and failure modes, not for lines.
+- **Test coverage**: first extend a test that already covers the changed path. Name only the risks no current test covers. Follow the project's or operator's test policy (a cap, none by default). Never one new test per task, and never a test that cannot fail. Tests cover real behaviour and failure modes, not lines.
 - **Docs surface**: every doc the change touches or makes stale, per its doc map, using the `project-documents` skill (the project's own documents skill wins when it has one).
 
 **6. Define done.**
 Write acceptance criteria as a checklist. For each item, specify exactly how it will be
 verified. If the project has a test suite, name the test(s); if no tests cover the touched
-area, say which tests should be added. If the project has no test setup at all, do not
+area, name the risks a test should cover, within the project's or operator's test
+policy. If the project has no test setup at all, do not
 invent one: specify the verification that does apply (build, type-check, lint, smoke run,
 or a manual/visual check) and note tests as a future add-on.
 
