@@ -42,6 +42,7 @@ Hand the candidates, the session moments or the rule text behind them and the ta
 Show only the proposals that survive, with the reviewer's revisions, each as its own fenced code block of exactly this shape, so the proposal renders as a box (not as chat text):
 
 ```
+Summary:  what changes and why, in plain words for a quick read, at most 15 words, no paths and no quoted rule text
 Proposal: what to add, change, merge or remove, in one line
 Where:    the target file (its source, not a generated copy); two files when a merge spans both
 Because:  the moment in this session, or the rule text, that shows the need
