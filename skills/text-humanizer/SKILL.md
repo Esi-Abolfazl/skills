@@ -52,7 +52,7 @@ Our proposal: Yes, up to 2 hours before. A later cancellation leaves a slot the 
 - **Never fake humanity with errors.** No injected typos, no lowercase "i", no dropped capitals, no broken grammar. Casual comes from rhythm and word choice.
 - **Never invent specifics.** No made-up numbers, dates, anecdotes, quotes, or sources. Ask, or keep the claim modest.
 - **Never thesaurus-swap within the same register.** "leverage" → "utilize" is not a fix; "use" is.
-- **Never keep an AI draft's shape and only change its words.** A listicle of abstractions gets restructured, not repainted.
+- **Never keep an AI draft's shape and only change its words, unless the user accepted that shape.** Then change words only. If the shape itself is a tell, say so in one line and ask. A listicle of abstractions gets restructured, not repainted.
 - **Preserve meaning.** Humanizing removes puffery and hedging theater, not facts, caveats that matter, licenses, safety notes, or required disclosures.
 
 ## Boundaries
