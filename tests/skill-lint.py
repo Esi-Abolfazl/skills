@@ -1,9 +1,10 @@
 # /// script
 # requires-python = ">=3.11"
+# dependencies = ["pyyaml"]
 # ///
 """Check every skills/<dir>/SKILL.md for the structure a skill loader and a reader rely on.
 
-FAIL (exit 1): no frontmatter, `name` not equal to the folder, no description, or an
+FAIL (exit 1): no frontmatter, frontmatter that isn't strict YAML, `name` not equal to the folder, no description, or an
 evals/evals.json that isn't valid skill-creator JSON.
 WARN (exit 0): a description that doesn't open with a trigger ("Use when" / "Use for") or names
 no case the skill is not for ("Not for", "not for", "Skip").
@@ -20,23 +21,16 @@ import re
 import sys
 import tempfile
 
+import yaml
+
 TRIGGER = re.compile(r"^Use (when|for)\b")
 SKIP = re.compile(r"\b(Not for|not for|Skip)\b")
 
 
-def frontmatter(text: str) -> dict[str, str] | None:
+def frontmatter(text: str) -> dict | None:
+    """Parsed as strict YAML: Codex and the skills CLI skip a skill whose frontmatter isn't."""
     m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-    if not m:
-        return None
-    fields = {}
-    for line in m.group(1).splitlines():
-        key, sep, value = line.partition(":")
-        if sep and not line.startswith((" ", "\t")):
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            fields[key.strip()] = value
-    return fields
+    return yaml.safe_load(m.group(1)) if m else None
 
 
 def lint_evals(path: pathlib.Path, skill: str) -> list[str]:
@@ -61,7 +55,11 @@ def lint(root: pathlib.Path) -> tuple[list[str], list[str]]:
     fails, warns = [], []
     for skill_md in sorted(root.glob("*/SKILL.md")):
         d = skill_md.parent.name
-        fm = frontmatter(skill_md.read_text(encoding="utf-8"))
+        try:
+            fm = frontmatter(skill_md.read_text(encoding="utf-8"))
+        except yaml.YAMLError as e:
+            fails.append(f"{d}: frontmatter is not valid YAML, quote the value ({' '.join(str(e).split())})")
+            continue
         if fm is None:
             fails.append(f"{d}: no frontmatter")
             continue
