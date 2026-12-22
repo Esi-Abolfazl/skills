@@ -2,9 +2,9 @@
 # Dry run of /wrap step 2 (review snapshot), step 7 (Squash) and step 7b (Merge) against a throwaway repo with a bare "remote".
 # Replays the skill's exact git commands for the local scope and the --f scope,
 # then provokes each guard. Prints PASS/FAIL per assertion; exit 1 on any FAIL.
-# The replay is a hand copy: the parity block at the end fails when SKILL.md rewords a replayed command.
+# The replay is a hand copy: the parity block at the end fails when a skill file rewords a replayed command.
 set -u
-SKILL="$(cd "$(dirname "$0")/.." && pwd)/SKILL.md"
+SKILL="$(cd "$(dirname "$0")/.." && pwd)" # step 7, 7b and 8b commands live in squash.md, merge.md, pr.md
 
 ROOT=$(mktemp -d "${TMPDIR:-/tmp}/wrap-dry-run.XXXXXX") && [ -d "$ROOT" ] || exit 1
 trap 'rm -rf "$ROOT"' EXIT
@@ -363,9 +363,9 @@ git checkout -q feat/dir; git rebase -q main; git checkout -q main
 git merge -q --ff-only feat/dir && dff=1 || dff=0
 check "flow direct: after rebasing the feature onto target, --ff-only succeeds" '[ $dff = 1 ]'
 
-# =============================== parity: each replayed command, as SKILL.md words it ======
-# A FAIL here means SKILL.md changed a command: update the helper above that replays it, then this line.
-while IFS= read -r c; do check "SKILL.md: $c" 'grep -qF -- "$c" "$SKILL"'; done <<'EOF'
+# =============================== parity: each replayed command, as the skill files word it ======
+# A FAIL here means a skill file changed a command: update the helper above that replays it, then this line.
+while IFS= read -r c; do check "skill text: $c" 'cat "$SKILL"/*.md | grep -F -- "$c" >/dev/null'; done <<'EOF'
 git rev-parse --abbrev-ref @{u}
 git symbolic-ref --short refs/remotes/$R/HEAD
 git ls-remote --symref $R HEAD
