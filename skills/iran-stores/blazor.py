@@ -1,6 +1,6 @@
 """A read-only Blazor Server client on the standard library, for sites whose list pages are drawn by a circuit.
 
-30book's search and listing pages are empty shells: the browser opens a SignalR connection (`/_blazor`, MessagePack
+30book's search, listing and book pages are empty shells: the browser opens a SignalR connection (`/_blazor`, MessagePack
 "blazorpack") and applies the binary render batches it receives. This module does the same over SignalR long polling
 and builds the result into a small DOM (`Node`). Not a store module (no NAME), so it lives beside iran_stores.py.
 

@@ -1,7 +1,7 @@
 """30book (www.30book.com): printed books, about 200,000 titles. Prices are Toman.
 
-Search is drawn by a Blazor Server circuit (see blazor.py: one paced session, about 10 requests, no retry); the book
-page is plain HTML. Each edition and publisher is its own book id, so `offers` on one id shows that one edition and says
+Search and the book page are drawn by a Blazor Server circuit (see blazor.py: one paced session, about 10 requests, no
+retry). Each edition and publisher is its own book id, so `offers` on one id shows that one edition and says
 so; search the title for the others. A search card carries title, publisher, list and final price and the discount, but
 no ISBN or edition (those are on the book page, so `offers` has them). `toman` is what the customer pays and `list_toman`
 the list price; a sold-out book shows no price (toman None, in_stock False).
@@ -132,8 +132,11 @@ def parse_reviews(root, url):
 
 
 def page(url):
-    bid = book_id(url)
-    return blazor.parse_html(core.get(book_url(bid), {"Accept": "text/html"}, store=NAME)), book_url(bid)
+    u = book_url(book_id(url))
+    root = blazor.Node("#c")
+    for tree in blazor.render(NAME, u, lambda trees: any(t.find("h1", "product-title") for t in trees)):
+        root.add(tree)
+    return root, u
 
 
 def search(q, limit, *, at=None, city=None, installment=False):
@@ -193,10 +196,11 @@ def selftest_cases():
     calls = []
     page_doc = page_html('<div class="product-final-price">1 تومان</div>', comment(5, "الف", "x") + comment(4, "ب", "x"))
 
-    def fake(url, headers=None, store=None):
+    def fake(store, url, ready):
         calls.append((url, store))
-        return page_doc
-    with mock.patch.object(core, "get", fake):
+        trees = [blazor.parse_html("<p>header</p>"), blazor.parse_html(page_doc)]
+        return trees if ready(trees) and not ready(trees[:1]) else []
+    with mock.patch.object(blazor, "render", fake):
         offered = list(offers("https://www.30book.com/book/5/some-slug"))
         revs = list(reviews("5", 1))
 
@@ -230,7 +234,7 @@ def selftest_cases():
         ("30book reviews: stars, text, Jalali date, likes, dislikes", [(r["stars"], r["text"], r["date"], r["likes"], r["dislikes"]) for r in pr[1:]],
          [(5, "عالی", "2025-08-21", 3, 1), (2, "ضعیف", None, 0, 0)]),
         ("30book reviews: a page without a title fails loudly", lambda: list(parse_reviews(blazor.parse_html("<p>x</p>"), "u")), LayoutChanged),
-        ("30book book page: GET of the canonical url by id with the store name; reviews give the summary and `limit` comments", (calls, len(offered), len(revs)),
+        ("30book book page: a render of the canonical url by id with the store name; reviews give the summary and `limit` comments", (calls, len(offered), len(revs)),
          ([(f"{SITE}/book/5", NAME)] * 2, 1, 2)),
         ("30book book ref forms", (book_id("https://www.30book.com/book/12/x-y"), book_id("https://www.30book.com/book/7"), book_id("9")), (12, 7, 9)),
         ("30book bad ref fails", lambda: book_id("https://www.30book.com/search/x"), ValueError),

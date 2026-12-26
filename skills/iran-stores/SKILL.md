@@ -5,14 +5,11 @@ description: Use for a price, stock, review, price-history, seller-trust or inst
 
 # Iranian store reader
 
-A standard-library Python reader for 17 Iranian stores: search, every
+A Python reader for 17 Iranian stores: search, every
 seller's offer, buyer reviews, Q&A, price history, seller trust,
 installment plans and in-person shops. Run it before hand-built URLs
 or the browser, one call at a time. Needs `uv`. `SKILL` is this
 skill's base directory.
-
-With product-purchase-research: a profile whose markets include Iran
-names this skill in its `## Store notes` section.
 
 ```bash
 uv run "$SKILL"/iran_stores.py stores                                 # what each store supports
@@ -79,13 +76,15 @@ without it prints `<store>: --installment not available` and is skipped.
 - `history`: Digikala's 30 days per variant, Torob's weekly min and
   average over years. Use it to call a discount real or fake.
 - `seller`: recommend a seller, not only a price. Fields per store:
-  Digikala `rating`, `votes`, `on_time_pct`, `no_cancel_pct`,
-  `no_return_pct` (shares of orders without a cancel or return);
-  Technolife `rating`, `on_time_pct`, `faultless_pct`, `supply_pct`;
+  Digikala `rating`, `since`, `orders`, `badges`;
   Okala `rating`, `votes`, `review_count`, `minimum_order`; Torob
   `rating`, `upvotes`/`downvotes`, `on_torob`, `seal` (e-Namad);
   Shopino `rating`, `satisfied_pct`, `good_quality_pct`,
-  `good_price_pct`, `followers`.
+  `good_price_pct`, `followers`. On two stores the exact shares are on
+  each `offers` row instead: Digikala `rating`, `votes`, `on_time_pct`,
+  `commitment_pct`, `no_return_pct` (null: no record yet); Technolife
+  `rating`, `on_time_pct`, `faultless_pct`, `supply_pct` (it has no
+  `seller` command).
 - `installments`: Digikala's Digipay plans (months, monthly, total);
   Technolife's installment and buy-now-pay-later totals; Torob's shops
   that sell in installments (terms in `note`). Technolife `offers` also
@@ -101,14 +100,12 @@ uses central Tehran and says so; Okala refuses (`okala needs --at
 LAT,LNG or --city`). Okala reads by category, not free text (text
 search needs a login, which the reader never uses). SnappMarket's
 `url` is the reader's own handle for `offers` and `reviews`, not a
-site page: never quote it to the user. SnappMarket timed out on its
-only live run (2026-10-19): unverified.
+site page: never quote it to the user.
 
 ## 30book
 
-Its search is drawn live over a Blazor/SignalR connection: about 4 s
-(timed 2026-10-19) and about 10 requests. `offers` and `reviews` are one
-plain page read.
+Its search and book pages are drawn live over a Blazor/SignalR
+connection: about 4 s and about 10 requests for each command.
 Search rows carry no ISBN or edition: `offers` on the book page has
 them, one edition per book id. `failed: CircuitError` is the site's
 occasional render failure (about 1 in 20 per the reference server's
@@ -128,9 +125,13 @@ notes, not measured here): run it once more, then use the browser.
 ## Errors and bot checks
 
 - A store error line (exit code 3) means that store's lines are
-  incomplete; the other stores' lines stay valid. `failed:` lines:
-  check that store in the browser and quote the error, so the reader
-  can be fixed.
+  incomplete; the other stores' lines stay valid.
+- `failed:` means: wait a minute and run the command once more. If it
+  fails again, read that store in the browser in the same run. Call the
+  store "not checked" only when the browser fails too.
+- A second 404, 410 or `LayoutChanged` means the store changed its
+  site. Quote the error and propose a fix to its module in `stores/`:
+  a store note alone leaves every later run without that store.
 - `blocked:` means a bot check. Every run on this machine skips that
   store until the cooldown in the message ends (Torob 30 minutes, the
   others 10; state in `${XDG_CACHE_HOME:-~/.cache}/iran_stores-<store>`).

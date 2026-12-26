@@ -39,7 +39,10 @@ def product_url(pid):
 
 
 def parse_search(data, q, limit):
-    for p in dig(data, "data", "products", kind=list)[:limit]:
+    listing = next((w for w in dig(data, "data", "widgets", kind=list) if w.get("type") == "vertical_product_listing"), None)
+    if listing is None:
+        raise LayoutChanged("no vertical_product_listing widget")
+    for p in [w["data"] for w in dig(listing, "data", "widgets", kind=list) if w.get("type") == "product"][:limit]:
         v = p.get("default_variant")
         v = v if isinstance(v, dict) else {}  # [] when nothing is in stock
         in_stock = p.get("status") == "marketable"
@@ -47,6 +50,8 @@ def parse_search(data, q, limit):
         title = p.get("title_fa") or p.get("title_en")
         extra = {"match": match_level(q, f"{p.get('title_fa') or ''} {p.get('title_en') or ''}"),
                  "rating": stars(rating.get("rate")), "rating_count": rating.get("count") or None}
+        if (p.get("properties") or {}).get("is_ad"):
+            extra["ad"] = True
         yield row("digikala", title, rial_to_toman((v.get("price") or {}).get("selling_price")) if in_stock else None,
                   (v.get("seller") or {}).get("title"), in_stock, product_url(p["id"]), **extra)
 
@@ -54,9 +59,14 @@ def parse_search(data, q, limit):
 def parse_offers(data, url):
     p = dig(data, "data", "product", kind=dict)
     for v in p.get("variants") or []:
-        yield row("digikala", p.get("title_fa"), rial_to_toman((v.get("price") or {}).get("selling_price")),
-                  (v.get("seller") or {}).get("title"), True, url,
-                  warranty=(v.get("warranty") or {}).get("title_fa"), variant=(v.get("color") or v.get("size") or {}).get("title"))
+        s = v.get("seller") or {}
+        r = s.get("rating") or {}
+        shares = r.get("on_time_shipping"), r.get("commitment"), r.get("no_return")
+        on_time, commitment, no_return = shares if any(shares) else (None, None, None)  # all 0 = no record yet
+        yield row("digikala", p.get("title_fa"), rial_to_toman((v.get("price") or {}).get("selling_price")), s.get("title"), True, url,
+                  warranty=(v.get("warranty") or {}).get("title_fa"), variant=(v.get("color") or v.get("size") or {}).get("title"),
+                  seller_code=s.get("code"), rating=stars(r.get("total_rate")), votes=r.get("total_count") or None,
+                  on_time_pct=on_time, commitment_pct=commitment, no_return_pct=no_return)
 
 
 def parse_reviews(data, url, limit):
@@ -83,15 +93,14 @@ def parse_history(data, url):
 
 
 def parse_seller(data, ref):
-    s = dig(data, "data", "seller", kind=dict)
-    rating, stats, props = s.get("rating") or {}, s.get("statistics") or {}, s.get("properties") or {}
-    code = s.get("code") or ref
-    return {"store": NAME, "seller": s.get("title"), "rating": stars(rating.get("total_rate")),
-            "votes": rating.get("total_count"), "since": s.get("registration_date"),
-            "on_time_pct": stats.get("ship_on_time"),  # the API field names say ship_on_time, return and cancellation, but all three are shares that went well (live: 98.8)
-            "no_return_pct": stats.get("return"), "seal": None,
-            "no_cancel_pct": stats.get("cancellation"), "grade": (s.get("grade") or {}).get("label"),
-            "trusted": props.get("is_trusted"), "official": props.get("is_official"), "url": f"{SITE}/seller/{code}/"}
+    """The seller page carries display text only; the exact shares are on each `offers` row."""
+    h = dig(data, "data", "header", kind=dict)
+    stats = {x.get("type"): x.get("text") for x in h.get("stats") or []}
+    rating = re.fullmatch(r"[\d.]+", (stats.get("satisfaction") or "").translate(core.DIGITS).replace("٫", "."))
+    return {"store": NAME, "seller": h.get("display_name"), "rating": float(rating[0]) if rating else None,
+            "since": stats.get("membership"), "orders": stats.get("orders"),
+            "badges": [f"{x.get('title') or ''} {x.get('subtitle') or ''}".strip() for x in h.get("badges") or []],
+            "url": f"{SITE}/seller/{h.get('username') or ref}/"}
 
 
 def parse_installments(data, url):
@@ -108,11 +117,11 @@ def parse_installments(data, url):
 
 
 def search(q, limit, *, at=None, city=None, installment=False):
-    yield from parse_search(api("/v1/search/", q=q, page=1), q, limit)
+    yield from parse_search(api("/discovery/api/v2/search", q=q, page=1), q, limit)
 
 
 def offers(url):
-    yield from parse_offers(core.get_json(f"{API}/v2/product/{product_id(url)}/", HEADERS, store=NAME), url)
+    yield from parse_offers(api(f"/product/v1/products/{product_id(url)}/"), url)
 
 
 def reviews(url, limit):
@@ -139,7 +148,7 @@ def seller(ref):
     m = re.search(r"/seller/([A-Za-z0-9]{3,12})", ref) or re.fullmatch(r"([A-Za-z0-9]{3,12})", ref)
     if not m:
         raise ValueError(f"not a Digikala seller code or URL: {ref}")
-    return parse_seller(api(f"/v1/sellers/{m.group(1)}/", page=1), m.group(1))
+    return parse_seller(api(f"/discovery/api/v2/sellers/{m.group(1)}"), m.group(1))
 
 
 def installments(url):
@@ -147,13 +156,16 @@ def installments(url):
 
 
 def selftest_cases():
-    dk = {"data": {"products": [
+    listing = lambda *products: {"data": {"widgets": [{"type": "vertical_product_listing", "data": {"widgets": [  # noqa: E731
+        {"type": "product", "data": p} for p in products]}}]}}
+    dk = listing(
         {"id": 1, "title_fa": "آسیاب", "title_en": "Grinder", "status": "marketable", "rating": {"rate": 87, "count": 12},
          "default_variant": {"price": {"selling_price": 100000000}, "seller": {"title": "دیجی‌کالا"}}},
         {"id": 2, "title_fa": "ناموجود", "status": "out_of_stock", "default_variant": []},
-        {"id": 3, "title_fa": "توقف", "status": "stop_production", "default_variant": {"price": {"selling_price": 5000}}}]}}
+        {"id": 3, "title_fa": "توقف", "status": "stop_production", "default_variant": {"price": {"selling_price": 5000}}, "properties": {"is_ad": True}})
     dk_p = {"data": {"product": {"title_fa": "آسیاب", "variants": [
-        {"price": {"selling_price": 200000000}, "seller": {"title": "فروشگاه نمونه"},
+        {"price": {"selling_price": 200000000}, "seller": {"title": "فروشگاه نمونه", "code": "ABC12", "rating": {
+            "total_rate": 87, "total_count": 100, "on_time_shipping": 99.9, "commitment": 98.0, "no_return": 97.5}},
          "warranty": {"title_fa": "گارانتی 24 ماهه"}, "color": {"title": "مشکی"}}]}}}
     rv = {"data": {"comments": [
         {"rate": 4, "body": "خوب", "created_at": "8 شهریور 1405", "is_buyer": 1, "advantages": ["سبک"],
@@ -164,9 +176,9 @@ def selftest_cases():
     ph = {"data": {"price_chart": [{"title": "مشکی", "history": [
         {"selling_price": 300000000, "is_marketable": True, "day": "1405/07/11"},
         {"selling_price": 0, "is_marketable": False, "day": "1405/07/12"}]}]}}
-    sl = {"data": {"seller": {"title": "فروشگاه", "code": "ABC12", "registration_date": "6 سال",
-                              "rating": {"total_rate": 87, "total_count": 100}, "grade": {"label": "عالی"},
-                              "statistics": {"ship_on_time": 99.9, "cancellation": 98.0, "return": 97.5}}}}
+    sl = {"data": {"header": {"display_name": "فروشگاه", "username": "ABC12", "badges": [{"title": "خوش‌سابقه در", "subtitle": "ارسال به موقع"}],
+                              "stats": [{"type": "membership", "text": "۶+ سال"}, {"type": "satisfaction", "text": "۴.۴"},
+                                        {"type": "orders", "text": "۵۰۰+ هزار فروش"}]}}}
     ic = {"data": {"items": {"1": {"credit_amount": 600000000, "installment_count": 12, "installment_amount": 50000000},
                              "2": {"credit_amount": 600000000, "installment_count": 12, "installment_amount": 50000000}}}}
     dks = list(parse_search(dk, "آسیاب", 9))
@@ -175,9 +187,10 @@ def selftest_cases():
          row("digikala", "آسیاب", 10000000, "دیجی‌کالا", True, "https://www.digikala.com/product/dkp-1/",
              match="all", rating=4.4, rating_count=12)),
         ("digikala out of stock has no price", (dks[1]["toman"], dks[1]["in_stock"], dks[1]["match"]), (None, False, "none")),
-        ("digikala stock wins over a stale buy-box price", (dks[2]["toman"], dks[2]["in_stock"]), (None, False)),
+        ("digikala stock wins over a stale buy-box price, a sponsored row says so", (dks[2]["toman"], dks[2]["in_stock"], dks[2].get("ad"), dks[0].get("ad")), (None, False, True, None)),
         ("digikala offers", list(parse_offers(dk_p, "u")),
-         [row("digikala", "آسیاب", 20000000, "فروشگاه نمونه", True, "u", warranty="گارانتی 24 ماهه", variant="مشکی")]),
+         [row("digikala", "آسیاب", 20000000, "فروشگاه نمونه", True, "u", warranty="گارانتی 24 ماهه", variant="مشکی",
+              seller_code="ABC12", rating=4.4, votes=100, on_time_pct=99.9, commitment_pct=98.0, no_return_pct=97.5)]),
         ("digikala reviews", list(parse_reviews(rv, "u", 9)), [
             {"store": "digikala", "url": "u", "stars": 4, "text": "خوب", "date": "8 شهریور 1405", "verified": True,
              "pros": ["سبک"], "cons": [], "reply": None, "likes": 3, "photos": []},
@@ -192,8 +205,8 @@ def selftest_cases():
         ("digikala history skips unmarketable days, converts date", list(parse_history(ph, "u")),
          [{"store": "digikala", "url": "u", "date": "2026-10-03", "toman": 30000000, "kind": "buy_box", "variant": "مشکی"}]),
         ("digikala seller", parse_seller(sl, "ABC12"), {
-            "store": "digikala", "seller": "فروشگاه", "rating": 4.4, "votes": 100, "since": "6 سال", "on_time_pct": 99.9,
-            "no_return_pct": 97.5, "seal": None, "no_cancel_pct": 98.0, "grade": "عالی", "trusted": None, "official": None,
+            "store": "digikala", "seller": "فروشگاه", "rating": 4.4, "since": "۶+ سال", "orders": "۵۰۰+ هزار فروش",
+            "badges": ["خوش‌سابقه در ارسال به موقع"],
             "url": "https://www.digikala.com/seller/ABC12/"}),
         ("digikala installments dedupe, rial to toman", [(i["months"], i["monthly_toman"], i["total_toman"]) for i in parse_installments(ic, "u")],
          [(12, 5000000, 60000000)]),

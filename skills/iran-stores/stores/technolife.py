@@ -1,4 +1,5 @@
-"""Technolife (technolife.com): GraphQL over POST <BASE>/<service>. Prices are Toman already.
+"""Technolife (technolife.com): GraphQL over POST <BASE>/<service>; offers come from the product page's own JSON.
+Prices are Toman already. No `seller` command: its endpoint is gone (410), and every offer row carries the seller's scores.
 
 Each seller item has a cash price and, when offered, an installment (LOAN) and a buy-now-pay-later
 (BNPL) price in separate price clusters. The API exposes no installment months or monthly amount
@@ -23,19 +24,10 @@ HEADERS = {"Accept": "application/json", "Origin": BASE, "Referer": BASE + "/"}
 CARD = "name code normal_price discounted_price deadline score_count score_avg available"
 SEARCH = ("query search_page_results ($text: String!, $filter: filter_obj) { search_page_results (text: $text, filter: $filter) { "
           f"results {{ {CARD} }} count }} }}")
-OFFER = ("_id seller seller_code price discounted_price guarantee available stock_text delivery_text "
-         "score on_schedule faultless is_techno deadline")
-PRODUCT = ("query get_product_page ($code: String) { get_product_page (code: $code) { "
-           "product_info { code title } "
-           f"seller_items_component {{ color {{ value }} seller_items {{ {OFFER} }} "
-           "cluster_seller_items { cluster_type { name } seller_items { _id price discounted_price available } } } } }")
 COMMENTS = ("query get_product_comments ($code: String, $filter: CommentFilter!) { get_product_comments (code: $code, filter: $filter) { "
             "results { text date likes dislikes score pros cons answers { body } } scores { score percentage } count average_score } }")
 SUMMARY = ("query Get_product_review_summary ($code: String!) { get_product_review_summary (code: $code) { "
            "products_reviews_count reviews_summary pros_summary cons_summary product_rating } }")
-SELLER = ("query get_seller_product_list ($seller_codes: [String], $filterObj: filter_obj) { get_seller_product_list "
-          "(seller_codes: $seller_codes, filterObj: $filterObj) { sellers_info { code fa_name score on_schedule faultless supply "
-          "joined_duration { years months } } count } }")
 CLUSTERS = {"LOAN": "installment", "BNPL": "bnpl"}
 
 
@@ -116,7 +108,7 @@ def parse_offers(data, url):
             rows.append(row(NAME, None, cash, o.get("seller"), avail and cash is not None, url, variant=(g.get("color") or {}).get("value"),
                             warranty=o.get("guarantee"), rating=o.get("score"), installment=bool(inst or bnpl),
                             installment_toman=inst, bnpl_toman=bnpl, seller_code=o.get("seller_code"),
-                            on_time_pct=o.get("on_schedule"), faultless_pct=o.get("faultless"),
+                            on_time_pct=o.get("on_schedule"), faultless_pct=o.get("faultless"), supply_pct=o.get("supply"),
                             sold_by_technolife=o.get("is_techno"), delivery=o.get("delivery_text") or None))
     return sorted(rows, key=lambda r: (r["toman"] is None, r["toman"] or 0))
 
@@ -151,26 +143,20 @@ def parse_reviews(comments, summary, url):
                "pros": clip_list(c.get("pros")), "cons": clip_list(c.get("cons")), "reply": " ".join(replies) or None, "likes": c.get("likes")}
 
 
-def parse_seller(data, code):
-    d = dig(data, "get_seller_product_list")
-    info = d.get("sellers_info") if isinstance(d, dict) else None
-    if not info:
-        raise ValueError(f"unknown Technolife seller {code}")
-    j = info.get("joined_duration") or {}
-    return {"store": NAME, "seller": info.get("fa_name"), "rating": info.get("score"), "votes": None, "since": None,
-            "on_technolife": f"{j.get('years') or 0}y {j.get('months') or 0}m", "on_time_pct": info.get("on_schedule"),
-            "returns_pct": None, "faultless_pct": info.get("faultless"), "supply_pct": info.get("supply"),
-            "products": d.get("count"), "seal": None, "url": None}
-
-
 def search(q, limit, *, at=None, city=None, installment=False):
     flt = {"limit": limit, "skip": 0, "ordering": "kalascore"}
     yield from parse_search(gql("searchapi", SEARCH, {"text": q, "filter": flt}), q, limit)
 
 
 def page_offers(url):
-    code = code_of(url)
-    return parse_offers(gql("shop_product", PRODUCT, {"code": code}), product_url(code))
+    page = product_url(code_of(url))
+    doc = json.loads(core.first(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', core.get(page, store=NAME)) or "{}")
+    queries = dig(doc, "props", "pageProps", "dehydratedState", "queries", kind=list)
+    found = [(x.get("state") or {}).get("data") for x in queries]
+    product = next((d for d in found if isinstance(d, dict) and "seller_items_component" in d), None)
+    if product is None:  # an unknown product answers 404 before this
+        raise LayoutChanged("no seller_items_component query")
+    return parse_offers({"get_product_page": product}, page)
 
 
 def offers(url):
@@ -186,14 +172,6 @@ def reviews(url, limit):
     flt = {"limit": limit, "skip": 0, "sort": {"field": "date", "order": "desc"}}
     comments = gql("comment", COMMENTS, {"code": code, "filter": flt})
     yield from parse_reviews(comments, gql("comment", SUMMARY, {"code": code}), product_url(code))
-
-
-def seller(ref):
-    m = re.search(r"TLS-(\d{1,9})", ref) or re.fullmatch(r"\s*(\d{1,9})\s*", ref)
-    if not m:
-        raise ValueError(f"not a Technolife seller code (TLS-123 or 123): {ref}")
-    flt = {"limit": 1, "skip": 0, "ordering": "order-desc"}
-    return parse_seller(gql("shop_plp", SELLER, {"seller_codes": [m.group(1)], "filterObj": flt}), m.group(1))
 
 
 def selftest_cases():
@@ -219,8 +197,6 @@ def selftest_cases():
                                                {"text": "بد", "date": None, "likes": 0, "score": 1, "pros": [], "cons": ["گران"], "answers": []}]}}
     sm = {"get_product_review_summary": {"reviews_summary": "خلاصه", "pros_summary": ["الف"], "cons_summary": ["ب"], "products_reviews_count": 2}}
     rv = list(parse_reviews(cm, sm, "u"))
-    sl = {"get_seller_product_list": {"count": 7, "sellers_info": {"fa_name": "فروشنده", "score": 4.5, "on_schedule": 98, "faultless": 99, "supply": 90,
-                                                                  "joined_duration": {"years": 2, "months": 3}}}}
     sent = []
     real = core.post_json
     core.post_json = lambda url, body, headers=None, store=None: (sent.append((url, body, store)) or json.dumps({"data": sr}))
@@ -245,8 +221,6 @@ def selftest_cases():
          {"kind": "summary", "average": 4.3, "count": 2, "stars_pct": {"5": 60, "4": 40}, "ai_summary": "خلاصه", "ai_pros": ["الف"], "ai_cons": ["ب"]}),
         ("technolife reviews: stars, pros, cons, reply", [(r["stars"], r["pros"], r["cons"], r["reply"], r["likes"]) for r in rv[1:]],
          [(5, ["سبک"], [], "سپاس", 2), (1, [], ["گران"], None, 0)]),
-        ("technolife seller", parse_seller(sl, "1"), {"store": NAME, "seller": "فروشنده", "rating": 4.5, "votes": None, "since": None, "on_technolife": "2y 3m",
-                                                       "on_time_pct": 98, "returns_pct": None, "faultless_pct": 99, "supply_pct": 90, "products": 7, "seal": None, "url": None}),
         ("technolife search request goes to /searchapi with the store name", (sent[0][0], sent[0][1]["variables"]["text"], sent[0][2]),
          ("https://www.technolife.com/searchapi", "mx", NAME)),
         ("technolife product code from URL, code and number", (code_of("https://www.technolife.com/product-1/x"), code_of("TLP-5"), code_of("7")),
@@ -258,6 +232,4 @@ def selftest_cases():
         ("technolife search layout change fails loudly", lambda: list(parse_search({}, "q", 9)), LayoutChanged),
         ("technolife offers layout change fails loudly", lambda: parse_offers({}, "u"), LayoutChanged),
         ("technolife reviews layout change fails loudly", lambda: list(parse_reviews({}, None, "u")), LayoutChanged),
-        ("technolife seller layout change fails loudly", lambda: parse_seller({}, "1"), LayoutChanged),
-        ("technolife unknown seller fails", lambda: parse_seller({"get_seller_product_list": {}}, "1"), ValueError),
     ]
