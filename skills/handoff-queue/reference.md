@@ -14,12 +14,21 @@ Before the first item, gate the clean starting commit once in a throwaway worktr
 
 Keep these under `.claude/handoff-queue/<date>/` in the main checkout, for a handoff queue and a milestone queue alike (untracked, never committed: add `.claude/handoff-queue/` to `.git/info/exclude` in step 4, so item commits never touch it), updated as you go, so a run killed midway still leaves a true report:
 
-- `queue.md`: one line per handoff with its verdict (ready, in progress with the worker's name, built, parked, not reached), the baseline's exit codes, the keep-awake pid if you started one.
+- `queue.md`: four setup lines, then one line per handoff with its verdict (ready, in progress with the worker's name, built, parked, not reached):
+
+  ```markdown
+  Branch: <name>, base <sha>
+  Baseline: <each gate>: exit <code>
+  Keep-awake: app setting on | caffeinate pid <n> | none: <the call that failed, with its error>
+  Resume: <schedule id> | none: <the call that failed, or the tool this host does not have>
+  ```
+
+  Both are set up for a short queue too: nobody knows at the start how long it takes. A "none" goes in the report under Machine.
 - `decisions.md`: every decision you took in place of asking, in the format of the `afk` skill's decision list (options, pick, who decided, why, how to switch). A parked item's question goes under its "Waits for you". In a milestone run each worker numbers its entries with its item: `D<iid>.1`, `W<iid>.1`.
 - `found/`: handoff files written for Found, not fixed, kept here during the run so a resume or the final-tip gate never mistakes them for queue items.
 - `wi-<iid>.md` and `wi-<iid>/`: a milestone worker's status file and evidence (night-run.md).
 - `<item>/`: one folder per item, named after its handoff file without the date and extension. `build/` holds the builder's outputs, `walk/` the walker's evidence and `walk.md`.
-- `report.md`: the final report, rewritten after every item.
+- `report.md`: the whole report, every section of step 7 with its evidence, rewritten after every item. Never a short version of the final message.
 
 **Resume.** At setup, schedule an hourly prompt "resume the queue from `<state folder>`" (`CronCreate`, when the host offers it): a run that already hit its limit cannot schedule one. Put its id in `queue.md` and delete it at the end. It fires only while the app is open and idle, so after a crash the user restarts the run. When it fires while this run is still working or waits for a worker, do nothing. On resume, read `queue.md` first, then `git log` on the branch, and restart at the first item not marked built or parked. Never re-gate or redo a finished item.
 

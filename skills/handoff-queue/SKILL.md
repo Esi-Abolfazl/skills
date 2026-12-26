@@ -67,7 +67,7 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 
 3. **Order what is left.** By the project's priority if the handoffs carry one, then by how many other handoffs each unblocks, then by name. A handoff that names another as a prerequisite goes after it, and if that prerequisite is parked or fails, the dependent stays unbuilt (list it under Not reached, never build on a missing prerequisite). Two that edit the same function go one after the other, the later one starting from the earlier one's commit.
 
-4. **Branch once, then baseline.** Commit on the branch the user named; otherwise create `handoff-queue/<date>` from the current HEAD and commit there. Never commit on the default branch unless a project rule says to. Then, as [reference.md](reference.md) describes: open the state files and exclude the state folder from git, gate the clean starting commit once and record the baseline, keep the machine awake (night-run.md section 0, item 1), and schedule the resume.
+4. **Branch once, then baseline.** Commit on the branch the user named; otherwise create `handoff-queue/<date>` from the current HEAD and commit there. Never commit on the default branch unless a project rule says to. Then, as [reference.md](reference.md) describes: open the state files and exclude the state folder from git, gate the clean starting commit once and record the baseline, keep the machine awake (night-run.md section 0, item 1), and schedule the resume. Before the first item, `queue.md` has its four setup lines filled in.
 
 5. **Work each item, one at a time, in the checkout:**
    - Too big for one verified pass: plan-draft, its cold review, then plan-execute. On REVISE, apply the findings and get one more fresh review. A second REVISE parks it, and so does a project rule that plans need the owner's approval.
@@ -84,7 +84,7 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 
    When the queue is empty, run the project's full gates once on the final tip. A failure becomes a handoff under Found, not fixed. Only now move the found handoffs from the state folder into `.claude/handoffs/` (create it again when the last `git rm` removed it), uncommitted.
 
-7. **Leave the report**, in this order, as your final message (and kept current in the state folder). Open with a headline count (done, parked, not reached); within each section, red items first; details in [reference.md](reference.md):
+7. **Leave the report**, in this order. Write all of it to `report.md` in the state folder first, then send the same text as your final message: the file is what survives a crash or a closed window. Open with a headline count (done, parked, not reached); within each section, red items first; details in [reference.md](reference.md):
    - **Decide**: one line per parked item that needs the user: the question, the rule or evidence it hit (`PRODUCT.md:4`, copied from `grep -n` output, never counted by eye), your proposed default.
    - **Done**: per item, the commit, each Acceptance command with its real output, the gate result, and the Human QA evidence or the line recording that no screen shows the effect.
    - **Decisions I took for you**: the `afk` skill's decision table, the NOT SURE rows first, with the line that says how to change one.
