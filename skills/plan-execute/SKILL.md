@@ -146,9 +146,13 @@ project's verification commands from its manifest/config (e.g. `package.json` sc
 stack. **If an automated test suite exists, run it** for the touched area, plus any
 type-check and lint the project defines. **If no test suite exists**, fall back to other
 verification: type-check, lint, build, a runnable smoke check, or the manual/visual checks
-named in section 4. Say which you used and why. For visual or behavior criteria, run the
-app and look, in the browser, simulator or container you have. Report a manual check only when you
-cannot reach it, and say what blocked you. If something fails, fix it; if the fix is
+named in section 4. Say which you used and why. When the plan changes something a
+person can see or use, have a fresh agent walk it in the running app with `qa-engineer`
+(acceptance mode, `dry-run`, with section 4's lines). In a handoff or milestone queue,
+skip this: the queue walks the item. In a board run, do not skip it: this walk is the item's
+Human QA, it follows handoff-queue's `walker.md`, and it passes before the board's `done` job
+runs. A one-line visual change you can open and check
+yourself. Report a manual check only when nobody can reach the app, and say what blocked it. If something fails, fix it; if the fix is
 genuinely out of scope, log it and flag it loudly rather than marking the plan done.
 
 **8. Close out.**

@@ -1,14 +1,14 @@
 ---
 name: qa-engineer
-description: Use when asked to QA, bug-hunt, test, click through or probe a running app whose code is checked out here, on the web, an API, a phone or emulator, or the desktop ("QA the sign-up flow", "find bugs in the running app", "test it on the emulator", "probe the API", "check tenant isolation", "check these acceptance lines hold", "act as QA"), and the findings should be reproduced, traced to file:line and filed. Not for a site with no local code (dogfood), for writing automated tests, for contract drift a build's own codegen check already catches, or for fixing a bug already known.
-argument-hint: "[optional journey, surface, endpoint group, work item or branch to check] [dry-run]"
+description: Use when asked to QA, bug-hunt, test, click through or probe a running app whose code is checked out here, on the web, an API, a phone or emulator, or the desktop ("QA the sign-up flow", "find bugs in the running app", "test it on the emulator", "probe the API", "check tenant isolation", "check these acceptance lines hold", "act as QA"), when a change people can see or use was just built and nobody has walked it yet, or when another agent needs to know how the app really behaves or which of a few options works on screen, and the findings should be reproduced, traced to file:line and filed. Not for a site with no local code (dogfood), for writing automated tests, for contract drift a build's own codegen check already catches, or for fixing a bug already known.
+argument-hint: "[optional journey, surface, endpoint group, work item, branch or question to check] [dry-run]"
 ---
 
 # qa-engineer
 
 Hunts real bugs in the **running** product the way a QA engineer on the team would: through the same front door users use, signed in as the project's test accounts, each finding reproduced from a fresh start, traced to `file:line` and filed where the project wants it. It reports; it never fixes.
 
-Arguments, if any, narrow the run to one journey, surface or endpoint group; with none, walk everything the adapter lists, one surface at a time: web, API, phone, desktop. A work item or a list of acceptance lines switches the run to [acceptance mode](#acceptance-mode); a branch or PR switches it to [change mode](#change-mode).
+Arguments, if any, narrow the run to one journey, surface or endpoint group; with none, walk everything the adapter lists, one surface at a time: web, API, phone, desktop. A work item or a list of acceptance lines switches the run to [acceptance mode](#acceptance-mode); a branch or PR switches it to [change mode](#change-mode); a question about how the app behaves switches it to [question mode](#question-mode).
 
 ## When to use
 
@@ -89,6 +89,10 @@ The argument is a work item, or a list of lines that must hold ("check that thes
 The argument is a branch, a PR or a commit range ("QA this branch"). Read the diff, list what a user can see or do through each changed file and its callers, and walk those journeys plus one neighbour of each. From the probe files, run only the probes that fit what changed. Where something looks off, run the same steps on the build from before the change (the worktree in acceptance mode). A difference that the change's own description explains is not a finding. The same behavior on both builds is an old bug: file it, and say so.
 
 The report opens with the answer the user needs: safe to merge or not, and the findings this change caused. Old bugs come after, in a list of their own.
+
+## Question mode
+
+The argument is a question, often from an agent whose user is away (`afk`): "does the draft survive a reload", "which of these two layouts breaks on a phone". Do steps 1 to 4, walk only what answers it, then clean up as step 9 says: stop each server and remove each worktree you made. For options, open each one with the same real data and the same steps: a build or a worktree per option, never a guess about the one you did not open. Answer in four lines: the pick or the behavior, what you saw for each option, the evidence path, and what would change the answer. When the app shows no difference, say so: it is then a product question, and QA has no vote on taste.
 
 ## Writing
 
