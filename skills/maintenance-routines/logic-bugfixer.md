@@ -14,7 +14,7 @@ Code that **provably contradicts its documented intent**. Not code you would hav
 4. **The glossary** (`CONTEXT.md` or equivalent): a term used to mean something it does not.
 5. **Docstrings and comments at the code**: the text that says what the function guarantees.
 
-A gap between code and a doc is not automatically a code bug. When two documents disagree (a docstring against an ADR), the higher one in this list wins. **Code is truth**: when the doc is the stale one, the fix is the doc, which is a documentation change, not a code change. A stale ADR, `AGENTS.md` or `CLAUDE.md` is never-touch: write a handoff that quotes the code and the stale line. Only docstrings, comments and the glossary are fixed here. **Decide which is wrong before you fix either.** Fixing a stale comment is its own finding: it needs no failing test, only the higher-ranked source quoted. The doc fix goes through the project's own documents skill (`project-documents` by default) or process.
+A gap between code and a doc is not automatically a code bug. When two documents disagree (a docstring against an ADR), the higher one in this list wins. **Code is truth**: when the doc is the stale one, the fix is the doc, which is a documentation change, not a code change. A stale ADR, `AGENTS.md` or `CLAUDE.md` is never-touch: write a handoff that quotes the code and the stale line. Only docstrings, comments and the glossary are fixed here. **Decide which is wrong before you fix either.** Fixing a stale comment is its own finding: it needs no failing test, only the higher-ranked source quoted. A glossary (`.md`) edit goes through the project's own documents skill (`project-documents` by default); a docstring or comment is edited in place.
 
 ## Where to look first
 
@@ -55,10 +55,10 @@ The project's full gate list, plus:
 
 ## Specific STOPs
 
-Beyond the universal list, each of these is a STOP: skip the finding and write its handoff (§ Universal STOPs in SKILL.md):
+Beyond the universal list, each of these is a STOP: skip the finding and write its handoff (§ Universal STOPs in SKILL.md), unless its line says otherwise:
 
-- **The "bug" is a documented decision.** Read the scope's card first. Several things look wrong and are not (a deliberate cross-tenant read such as a market view that lists other tenants' rows, an identical answer given to avoid leaking whether an account exists, a counterparty's audit row attributed to a tenant the actor is not in because it commits with the actor's own row and a lone one would be the bug).
-- **The doc is the stale one.** Fix a stale docstring, comment or glossary entry as its own finding and say so; a stale ADR or instruction file is a handoff. Do not change working code to match a sentence nobody updated.
+- **The "bug" is a documented decision.** Read the scope's card first. Several things look wrong and are not (a deliberate cross-tenant read such as a market view that lists other tenants' rows, an identical answer given to avoid leaking whether an account exists, a counterparty's audit row attributed to a tenant the actor is not in because it commits with the actor's own row and a lone one would be the bug). Note it in the summary and write no handoff.
+- **The stale doc is an ADR or an instruction file.** Write a handoff. A stale docstring, comment or glossary entry is not a STOP: fix it in place, in its own commit, and it counts as one finding. Do not change working code to match a sentence nobody updated.
 - **The fix changes an error key or a route constant.** Ask first: the error class name is the wire key, and the route is every caller's and every test's contract.
 - **The fix amends an ADR.** That is a design decision with a human in it.
 - **The behaviour is wrong only under a race you cannot reproduce.** Report it; a fix with no failing test is a guess with a commit message.

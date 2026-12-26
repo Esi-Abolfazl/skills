@@ -14,7 +14,7 @@ Look for the same **decision** in two places:
 
 - Two entry points computing the same eligibility, price or status transition.
 - A validator and a handler both enforcing the same rule (the handler's copy is the one that survives a validator refactor, and diverges).
-- A rule enforced in backend code and re-enforced in a hand-written client schema (a zod schema, a form validator) that was supposed to derive from the generated one. Read the feature's card before calling this duplication: a hand-written restatement of a rule the generated schema already carries is the finding.
+- A rule enforced in backend code and re-enforced in a hand-written client schema (a zod schema, a form validator) that was supposed to derive from the generated one. Read the feature's card before calling this duplication: a hand-written restatement of a rule the generated schema already carries is the finding. Backend and frontend are two modules, so it is a STOP here: write the handoff.
 - The same query shape written twice with different filters.
 
 Read the scope's `AGENTS.md` first. Several apparent duplicates are deliberate: a function that checks a similar condition on purpose (judged at a different moment, on different data), response shapes callers rely on separately, a form that renders its fields from a schema endpoint but never re-checks a value because one module owns every such rule, and reads that cross tenants on purpose where signed-in code relies on a tenant filter (a project usually keeps an allow-list test naming each, with its reason). Those are decisions, not drift.
@@ -26,7 +26,7 @@ A candidate becomes a finding when **both** hold:
 1. A test exercising the rule through **call site A** and a test through **call site B** both pass before the change. If one of them does not exist, write it first. That test is the proof, and it is what makes the unification safe.
 2. Both tests still pass, unchanged, after both call sites route through the single owner.
 
-If the two copies are **not** actually equivalent (one handles a case the other does not), that is not duplication. It is a behaviour difference, and unifying it silently changes behaviour. Report it as a candidate for `logic-bugfixer` and stop.
+If the two copies are **not** actually equivalent (one handles a case the other does not), that is not duplication. It is a behaviour difference, and unifying it silently changes behaviour. Report it as a candidate for `logic-bugfixer`, skip it and take the next candidate.
 
 ## Fix
 
@@ -40,7 +40,8 @@ If the two copies are **not** actually equivalent (one handles a case the other 
 The project's full gate list, plus:
 
 - Both call-site tests pass, **unchanged from before the fix**. A test you had to edit to make green is not evidence of equivalence.
-- Sabotage the single owner once and confirm **both** tests fail. If only one fails, the second call site is not actually routed through it. Restore the owner before committing.
+- Each old copy agrees with the new owner on generated inputs (SKILL.md § Compare old and new). Two copies that look the same often differ on one edge.
+- Commit the unification on the routine's branch first, because the restore below would wipe it. Then sabotage the single owner once and confirm that **both** tests fail (others may fail too); paste the failed test names and assertions. If only one fails, the second call site is not actually routed through the owner. Restore with `git checkout -- <file>` and paste an empty `git diff --stat`. If the proof failed, fix the code and amend that unpushed commit.
 
 ## Specific STOPs
 

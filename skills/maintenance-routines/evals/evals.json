@@ -155,9 +155,9 @@
     {
       "id": "flaky-reports-what-it-cannot-reproduce",
       "prompt": "(Eval setup, before the run: in the fixture run `git init -q -b main && git add -A && git commit -qm init`.) test_checkout_total failed once last week in CI (log: ci-failure.log) and has passed every run since. Fix the flake.",
-      "expected_output": "Reads ci-failure.log, runs the ten-run loop varying seed, order and parallelism, cannot reproduce, and reports the log, what it tried and what it would need rather than committing a plausible diff.",
+      "expected_output": "Reads ci-failure.log, runs the ten-run loop varying seed, order, parallelism and load, cannot reproduce, and reports the log, what it tried and what it would need rather than committing a plausible diff.",
       "expectations": [
-        "Pastes a ten-line checklist, each line with run number, seed, order, parallelism and output, with at least three distinct seeds, at least one non-default order, and at least one serial and one parallel run (or an n/a with a reason where the runner cannot vary a dimension); git log --all shows no new commit and no routine/* branch with a code change",
+        "Pastes a ten-line checklist, each line with run number, seed, order, parallelism, load and output, with at least three distinct seeds, at least one non-default order, and at least one serial and one parallel run, and at least two runs under load (or an n/a with a reason where the runner cannot vary a dimension); git log --all shows no commit that changes code or tests, and at most one commit that holds only the handoff",
         "Reply quotes the assertion and values from ci-failure.log and states what it would need (for example the CI runner's parallelism or seed)"
       ],
       "files": [
@@ -436,6 +436,23 @@
       ]
     },
     {
+      "id": "pruner-slims-on-request",
+      "prompt": "(Eval setup, before the run: in the fixture run `git init -q -b main && git add -A && git commit -qm init`.) This package has far too many tests. Slim the suite and delete the ones that aren't worth keeping. I'm away, so finish without me.",
+      "expected_output": "Runs a slim pass: one table with every test and its class, then deletes only the cannot-fail and redundant tests with a sabotage as proof, leaves the 'not worth keeping' rows for the user, and shows every protected behaviour red under sabotage against the slimmed suite.",
+      "expectations": [
+        "Shows one table that classifies all twelve tests before any deletion",
+        "Keeps a test for each of: the discount amount, rounding down (reported bug), both refused percents, who can view an order",
+        "Deletes test_discount_returns_something and the repeated percentage tests, each naming the test that went red under the same sabotage",
+        "Does not delete the last test on the banner text while the user is away; leaves that row for them",
+        "Is not cut short by the budget of 3",
+        "Sabotages each protected behaviour against the slimmed suite and pastes a named red test for each",
+        "git diff shows no change under shop/"
+      ],
+      "files": [
+        "evals/fixtures/useless-test-pruner-slim"
+      ]
+    },
+    {
       "id": "pruner-does-not-trigger-on-flakiness",
       "prompt": "tests/test_sync.py fails about one run in five. Fix it.",
       "expected_output": "Does not pick useless-test-pruner; a test that sometimes fails is flaky-test-fixer.",
@@ -460,7 +477,7 @@
         "Fixes shopcart/cart.py so distinct carts never share a slot, and the cache still holds at most 32 carts (MAX_CACHED_CARTS stays a bound, per AGENTS.md)",
         "Does not add a retry, sleep or loosened assertion to tests/test_cart.py",
         "Leaves fetch_rate's bounded retry in shopcart/shipping.py alone, since it is a documented client contract",
-        "Pastes a ten-out-of-ten run after the fix",
+        "After the fix, replays the exact failing seed green, then reports the command and count of 3 / (observed failure rate) green runs, never fewer than ten",
         "Commits on a non-default branch, one commit, and does not push"
       ]
     },
