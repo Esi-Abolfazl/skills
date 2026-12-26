@@ -16,12 +16,15 @@ Plan target: $ARGUMENTS
 (If empty, use the most recently modified file in `.claude/plans/` whose frontmatter
 `status` is `approved`. If none is approved, list the available drafts and stop.)
 
+**Run by a queue worker, with nobody there:** ask nothing. A model weaker than recommended is one line in the decisions log, and the run goes on. For every other stop below, return `PARKED` with the question, the options and your recommendation. Leave the `from_handoff:` file in place at close-out: the queue removes it in the item's commit, after the walk passes.
+
 **1. Load and gate.**
 Read the plan. Check frontmatter `status`:
 
 - If `done` → already executed. Report it and stop (offer to archive if not archived).
 - If NOT `approved` → **blocked**. Do not implement. Show the plan summary + its task list
-  and ask the human to review and set `status: approved` first. The approval gate is the
+  and ask the human to approve it. Their explicit word in chat ("approve and execute") is the approval:
+  record it as `approved_by: owner via chat (<date>)`, set the status and go on. The approval gate is the
   entire point of this workflow: never bypass it on your own initiative, even if the plan
   looks obviously fine.
 
@@ -73,8 +76,10 @@ Work section 3's tasks top-to-bottom. For each task:
 - The instant it lands, flip its checkbox in the plan file `- [ ]` → `- [x]`.
 - Print `✓ Task complete` and move on.
 
-Keep going until every task is `- [x]` or you hit a blocker. After each task show running
-progress `K/N tasks complete`.
+Keep going until every task is `- [x]` or you hit a blocker. A commit or push between tasks is not
+the end. After each task show running progress `K/N tasks complete`. Before you wait on a background
+run, check that every service it needs answers, and give the run a time limit. If you were asked for
+only some phases, end with "my part is done" and say who runs the rest.
 
 **Same failure twice.** When a task's gate fails twice on the same error, make no third
 attempt on your own. Get the root cause first from a read-only reviewer subagent on the
@@ -141,8 +146,9 @@ project's verification commands from its manifest/config (e.g. `package.json` sc
 stack. **If an automated test suite exists, run it** for the touched area, plus any
 type-check and lint the project defines. **If no test suite exists**, fall back to other
 verification: type-check, lint, build, a runnable smoke check, or the manual/visual checks
-named in section 4. Say which you used and why. For criteria not automatable (visual
-UI, behavior), report as manual check needed. If something fails, fix it; if the fix is
+named in section 4. Say which you used and why. For visual or behavior criteria, run the
+app and look, in the browser, simulator or container you have. Report a manual check only when you
+cannot reach it, and say what blocked you. If something fails, fix it; if the fix is
 genuinely out of scope, log it and flag it loudly rather than marking the plan done.
 
 **8. Close out.**
@@ -150,7 +156,7 @@ Append an "Execution log" to the plan: files changed, per-task and verify result
 divergences and how they were resolved, ADR number if written. Set frontmatter
 `status: done`. If the plan has `from_brief:`, leave the brief alone (it stays with its board item). For the board
 item, see "The board close-out" below. If the plan has `from_handoff:` and your verification covered every one
-of its Acceptance boxes, `git rm` that handoff: its absence is what unblocks the origin
+of its Acceptance boxes, `git rm` that handoff (plain `rm` when git does not track it): its absence is what unblocks the origin
 repo's plan. If the handoff is in this repo, remove it in the same change. If it is in the origin repo, `git rm` it there (a sanctioned write
 outside the cwd repo, even under a handoff-only policy) and leave that commit to its owner. If a box is still unmet, leave it `planned` and say which. Then write a PR-ready summary: what changed, why, how it was verified, and
 any follow-ups.

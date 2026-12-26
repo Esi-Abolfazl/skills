@@ -11,6 +11,7 @@ Arguments: `[<milestone>]`, default the open milestone with the most ready items
 3. **Ready** = open, not in the planning state (a decision still open), and every blocking issue closed. Order the ready set by priority label, then by how many open items it blocks, then iid.
 4. `git fetch origin`, then gate a clean `origin/main` once in a throwaway worktree (the worker gate list, plus the slow end-to-end gate; throwaway worktree, removed after). Record each gate's exit code in `queue.md` as the **environmental baseline**. A failure here is not an item's to fix; each worker compares against it.
 5. Open the decisions log `.claude/handoff-queue/<date>/decisions.md` and the morning report, and keep both current: a run killed at 04:00 must still leave a true report.
+6. Schedule the resume as reference.md, Resume, says.
 
 ## 1. Launch a worker per ready item, up to 3 at once
 
@@ -43,7 +44,7 @@ The orchestrator holds an item's build while another in-flight item's plan touch
 1. `/plan-execute <plan>`, narrowest check per task. A divergence the plan does not cover: decide and log, or `PARKED`.
 2. One conventional commit for the item, `Closes #<iid>` in its body.
 3. **Gate, without e2e**, since the merge queue owns e2e: `<gate command> --skip <e2e gate>` (for example `pnpm gates --skip e2e-critical`). A red gate that the baseline also shows is environmental: note it, move on. Anything else is the item's until the same gate, run on `origin/main`, fails the same way.
-4. **Walk the Definition of Done as a person**: SKILL.md, Human QA. Evidence goes in `.claude/handoff-queue/<date>/wi-<iid>/` in the main checkout (absolute path), never in a commit.
+4. **Get the Definition of Done walked by a fresh agent**: SKILL.md, Human QA. If you cannot start one, write `READY-TO-WALK` with the commit SHA and worktree path to the status file and return: the orchestrator starts the walker and sends you the result. Evidence goes in `.claude/handoff-queue/<date>/wi-<iid>/` in the main checkout (absolute path), never in a commit.
 5. Stop the stack, close the tab, set the in-QA-review label, write `READY-TO-SHIP` with the commit SHA, the gate exit codes and the evidence table to the status file, and return.
 
 ## 4. The merge queue: the orchestrator, one item at a time
@@ -61,12 +62,12 @@ Copy each run's gate output and the `e2e.log` lines into `.claude/handoff-queue/
 - **Verify, don't trust.** Before an item enters the merge queue, read its diff and spot-check one screenshot. A worker's "green" is a claim until its exit codes and evidence are in its status file.
 - **Broadcast corrections.** A defect one worker hits that others will (a gate tripping on load, a shared port, a seed missing) goes to every live worker by `SendMessage` at once, with a dated `CORRECTED` line in `decisions.md`.
 - **Out of slots, out of ready items:** run the full e2e suite once on `main`; a failure becomes a handoff.
-- **Usage limit or crash:** schedule a wake-up resume (`ScheduleWakeup`, when the host offers it); `queue.md` and the status files are the state, so a fresh orchestrator picks up from disk.
+- **Usage limit or crash:** resume from disk as reference.md, Resume, says.
 - **No hour at which it gives up.** The night ends when nothing is ready and nothing is in flight. Bounded is scope, never effort: park the item, keep the run.
 
 ## 6. Morning report
 
-`.claude/handoff-queue/<date>/report.md` in the main checkout. Then one push notification (`PushNotification`, when the host offers it) with its title, and, if setup started a `caffeinate`, `kill <pid>` it so the machine may sleep again.
+`.claude/handoff-queue/<date>/report.md` in the main checkout. Then one push notification (`PushNotification`, when the host offers it) with its title, and, if setup started a `caffeinate`, `kill <pid>` it so the machine may sleep again. Delete the scheduled resume.
 
 ```markdown
 # Night <date>, <milestone>: <n> merged, <n> parked, <n> not reached

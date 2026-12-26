@@ -12,8 +12,8 @@ You are producing an implementation **plan only**. You must not modify, create, 
 delete any source file. The only files you may write are the plan itself under
 `.claude/plans/` and, in multi-repo workspaces, handoff files under this repo's
 `.claude/handoffs/` (see phase 2: handoffs are planning artifacts that live next to
-the plan that generated them). You deliberately have no Edit tool: if you feel the
-urge to change code, that is a signal to write it into the plan instead.
+the plan that generated them). If you feel the urge to change code,
+write it into the plan instead.
 
 This is the **planning half** of a compact two-step workflow (`/plan-draft` then
 `/plan-execute`). The plan you write is the single source of truth: one self-contained
@@ -326,6 +326,7 @@ Cover, when present (omit empty categories, no placeholders):
 Cap it at ~15 lines; if a category would push past that, keep the riskiest items and say
 "N more in plan §X". This brief is chat output only: never duplicate it into the plan
 file. Then print the file path, the reviewer's verdict, and what changed after review.
-Tell the requester to set `status: approved` when satisfied, then run `/plan-execute`.
+Ask for approval in chat. On an explicit yes, set `status: approved` and
+`approved_by: owner via chat (<date>)` yourself. Run `/plan-execute` when they also asked for the build.
 
 **Write it STE-style.** Questions, proposals, findings, steps and handoffs this skill writes follow the checkable subset of ASD-STE100 (Simplified Technical English): one topic per sentence, at most 20 words per sentence in instructions and 25 in descriptions, active voice, present tense, plain words with one meaning, no private shorthand. A question offers concrete options to pick from. Pages, persuasive text and text in the user's voice are out of scope.

@@ -13,7 +13,7 @@ The user is away, so every question they would have answered becomes a decision 
 
 ## The owner's standing brief
 
-Every item in the queue is already approved as product, unless a product rule contradicts it (Steps, 2). Take each item that is not blocked through plan, cold review, build, human QA and ship (or leave on its branch, see What stands in for the owner), without asking anyone: in parallel wherever the dependency graph allows in a milestone queue, in dependency order in a handoff queue. Keep questions for the morning. Never run two end-to-end runs at once. Do as much as the night allows; never stop early.
+Every item in the queue is already approved as product, unless a product rule contradicts it (Steps, 2). Take each item that is not blocked through a plan and its cold review (a handoff that fits one verified pass needs neither), build, human QA and ship, without asking anyone. In a handoff queue, "ship" means one commit on the queue's local branch, even when the user says "just ship it": the report then gives the merge command. Work in parallel wherever the dependency graph allows in a milestone queue, and in dependency order in a handoff queue. Keep questions for the morning. Never run two end-to-end runs at once. Do as much as the night allows; never stop early.
 
 Anything below that conflicts with this brief is a bug in this file.
 
@@ -31,7 +31,7 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 
 ## What stands in for the owner
 
-- **Plan approval** is the cold plan-review APPROVE, recorded on the plan as `approved_by: handoff-queue (plan-review APPROVE, <date>)`.
+- **Plan approval** is the cold plan-review APPROVE, recorded on the plan as `approved_by: handoff-queue (plan-review APPROVE, <date>)`. When the project says plans need the owner's approval, it is not: park the item under Decide with the plan path.
 - **Merge approval** (milestone queue only) is the item's Definition of Done, observed: every acceptance line holds (walked per Human QA), gates are green on the exact head, and the merge queue's end-to-end run passed. Then the project's own ship command merges it: one item, one MR or commit, so the items that wait on it build on `main`. A project with no ship command stops at READY-TO-SHIP on the item's pushed branch, with the SHA.
 - **Decide, don't ask.** An ambiguous acceptance line: build the reading that matches the item's sources (its plan, PRD, decision issues), and log it in `decisions.md` and the commit or MR. A question no source answers: park the item (Parking), never the run.
 
@@ -52,11 +52,14 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 1. **Read the rules before the queue.** The project's AGENTS.md or CLAUDE.md, and every product doc it names (PRODUCT.md, anti-goals, a board, ADRs). These outrank any handoff.
 
 2. **Gate each handoff** in `.claude/handoffs/` (or the list the user gave). This list, recorded in `queue.md`, is the queue for the whole run: handoffs written later are not in it. Gate before touching code, using the frontmatter (plan-handoff's format):
-   - `target:` names another repo (this repo's name is the one AGENTS.md or the remote gives it): not yours to build. List it under Not reached with its target.
-   - Park it, unbuilt, when its contract contradicts a product rule or anti-goal, whatever the handoff or an approved plan says the user wants.
-   - `status: planned` with a `plan:`: run that plan with plan-execute when the plan is approved; otherwise park it under Decide. Where plan-execute would pause or ask, revert the item and park it under Decide with its options.
-   - Park it when it needs a decision only the owner can make (a new dependency, a schema or public API change, spend, a wording the user signs), when it lands under an ask-first rule (see Never), or a plan because it won't fit one verified pass.
+   - `status: done` or `superseded`: never build it. List it under Not reached as already closed.
+   - No `target:`: it is this repo's.
+   - `target:` names another repo (plan-handoff step 1 defines the name): not yours to build. List it under Not reached with its target.
+   - Park it, unbuilt, when its contract contradicts a product rule or anti-goal, whatever the handoff or an approved plan says the user wants. A contradiction is a rule that speaks about this case and says otherwise. A case the rule never considered (a price rule that does not mention an empty cart) is an ambiguity: decide it, log it, and list it in the report.
+   - `status: planned` with a `plan:`: run that plan with plan-execute when it is approved. A draft gets a cold plan-review first, and APPROVE approves it. Park it under Decide when the project says plans need the owner's approval. Where plan-execute would pause or ask, revert the item and park it under Decide with its options.
+   - Park it when it needs a decision only the owner can make (a new dependency, a schema or public API change, spend, a wording the user signs), or when it lands under an ask-first rule (see Never).
    - Park it when it states a problem that doesn't reproduce on the current code.
+   - Park it when it must change a file that already had uncommitted edits when the run started (`git status --short`, recorded in `queue.md`; the item's own handoff file does not count): those are the user's, and they would end up in the item's commit or stash.
 
    Parking is the answer here, not a gap: a contradiction is never resolved by building the handoff and noting it, and never by editing the product doc.
 
@@ -64,21 +67,22 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 
 3. **Order what is left.** By the project's priority if the handoffs carry one, then by how many other handoffs each unblocks, then by name. A handoff that names another as a prerequisite goes after it, and if that prerequisite is parked or fails, the dependent stays unbuilt (list it under Not reached, never build on a missing prerequisite). Two that edit the same function go one after the other, the later one starting from the earlier one's commit.
 
-4. **Branch once, then baseline.** Commit on the branch the user named; otherwise create `handoff-queue/<date>` from the current HEAD and commit there. Never commit on the default branch unless a project rule says to. Then gate the clean starting commit once and record the baseline, open the state files, exclude the state folder from git, and keep the machine awake (on macOS `caffeinate -ims`, no `-d`; elsewhere the platform's inhibitor such as `systemd-inhibit`; pid recorded, stopped at the end): see [reference.md](reference.md).
+4. **Branch once, then baseline.** Commit on the branch the user named; otherwise create `handoff-queue/<date>` from the current HEAD and commit there. Never commit on the default branch unless a project rule says to. Then, as [reference.md](reference.md) describes: open the state files and exclude the state folder from git, gate the clean starting commit once and record the baseline, keep the machine awake (night-run.md section 0, item 1), and schedule the resume.
 
 5. **Work each item, one at a time, in the checkout:**
-   - Reproduce the stated problem first, if it states one, and keep the output.
+   - Too big for one verified pass: plan-draft, its cold review, then plan-execute. On REVISE, apply the findings and get one more fresh review. A second REVISE parks it, and so does a project rule that plans need the owner's approval.
+   - Reproduce the stated problem first, if it states one, and keep the output in the item's `build/` folder.
    - Ambiguous line: decide, don't ask (see What stands in for the owner).
    - Make the contract's change and nothing beyond it. A defect you notice on the way goes in the report, not in this commit.
    - Run every Acceptance line exactly as written and compare with its expected output. Then the project's own gates, the end-to-end gate included (items are serial, so runs never overlap).
    - A gate red that the baseline also shows is environmental: note it and keep going. Anything else is the item's until the same gate, run on the base, fails the same way.
-   - **Human QA**: walk the item per the Human QA section.
+   - **Human QA**: a fresh agent walks the item per the Human QA section.
    - Any other red: fix, re-gate, re-check. Two failed rounds, or a red you can't fix within the contract: revert the item, park it with the output.
-   - One commit per handoff, through the project's commit rules, with `git rm` of the handoff file in that commit: a missing handoff means done. Evidence and state files never go in it. A file the item's own command regenerates (a built page, a snapshot) is committed with the item when the project tracks it.
+   - One commit per handoff, through the project's commit rules (or the user's commit skill, such as wrap: its cleanup leaves this run's keep-awake alone, and its report is not printed), with `git rm` of the handoff file in that commit (plain `rm` when git does not track it): a missing handoff means done. Evidence and state files never go in it. A file the item's own command regenerates (a built page, a snapshot) is committed with the item when the project tracks it.
 
 6. **Never push, merge, or open a PR** in a handoff queue, and never ask a question and wait. A local branch is the user's to keep or drop. Never stop early: no hour at which you give up. Bounded is scope (park the item), never effort. Keep the state files current so a crash or usage limit resumes from disk.
 
-   When the queue is empty, run the project's full gates once on the final tip. A failure becomes a handoff under Found, not fixed. Only now move the found handoffs from the state folder into `.claude/handoffs/`, uncommitted.
+   When the queue is empty, run the project's full gates once on the final tip. A failure becomes a handoff under Found, not fixed. Only now move the found handoffs from the state folder into `.claude/handoffs/` (create it again when the last `git rm` removed it), uncommitted.
 
 7. **Leave the report**, in this order, as your final message (and kept current in the state folder). Open with a headline count (done, parked, not reached); within each section, red items first; details in [reference.md](reference.md):
    - **Decide**: one line per parked item that needs the user: the question, the rule or evidence it hit (`PRODUCT.md:4`, copied from `grep -n` output, never counted by eye), your proposed default.
@@ -88,27 +92,25 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
    - **Found, not fixed**: defects seen on the way, each with `file:line` and a handoff file written for it.
    - **Not reached**: other repos' handoffs with their target, anything left, and why (blocked by which item, or no slot before morning).
    - **Machine**: what broke in the environment, and the baseline's red gates.
-   - **State**: read from commands run now, never from memory: `git status -sb` (branch, ahead of its remote) and `git remote -v`. Then: nothing pushed (a milestone run lists the branches it pushed and what it merged), no process left running (stop the keep-awake). Then send a push notification with the headline (the `PushNotification` tool, when the host offers it).
+   - **State**: read from commands run now, never from memory: `git status -sb`, the commits this run added (`git log --oneline <base>..HEAD`) and `git remote -v`. Then: nothing pushed (a milestone run lists the branches it pushed and what it merged), no process left running (stop the keep-awake, delete the scheduled resume). Then send a push notification with the headline (the `PushNotification` tool, when the host offers it).
 
    A milestone queue uses night-run.md section 6's template, which keeps the same sections.
 
 ## Human QA
 
-One rule: **every item walks the screen that shows its effect.** A backend-only item is not exempt: walk the screen that renders the change, or the staff screen that reads it. An item whose effect no screen reaches (a refactor, a constant no page renders, a project with no UI at all) records that line in the report, "no screen shows this effect", and uses the real output of its real interface (the acceptance commands) as the evidence. Never skip a walk because the item looks backend only without first looking for the screen.
+**Whoever built the item does not grade it.** Agents [reliably judge their own work too kindly](https://www.anthropic.com/engineering/harness-design-long-running-apps). Start a fresh agent for each walk and tell it to follow [walker.md](walker.md) (give its absolute path). Say in the prompt itself: "Read that file alone, before you run anything. Never read the diff, the plan or the commit message." Then add only: the acceptance lines, the checkout or worktree, how to start the app, the base commit, an empty walk folder (`<state folder>/<item>/walk/`, then `walk-2/`), and the user's limits and rules files that apply to it. Do not give it the plan, the diff or your own results. Your own before and after outputs go in `<state folder>/<item>/build/`.
 
-Walk every acceptance line as a person would, in a real browser (when the host offers a browser pane, a new tab made with `tabs_create` and its tab id passed on every call, since other workers share the pane; a project's own browser driver otherwise). Start the item's own stack in the background from its worktree (milestone queue) or the checkout (handoff queue): the project's full-stack run command, with demo seed data on if it has one, or open the built page from disk when the project says so. Read the web origin from its output, never assume a port.
-
-If the browser cannot open a `file://` page, serve its folder in the background (`uv run python -m http.server 0 --directory <dir>`, read the port from its output) and walk `http://127.0.0.1:<port>/<page>`. If no browser can reach the page at all, the item is not Done: list it under a "Walk blocked" line in the report with the reason and the page's generated text, and the headline counts it separately.
-
-- Sign in through the screens, reading any code from the dev menu or equivalent. No login helper, `fetch`, `javascript_tool`, API call or browser-driver script to reach a state a person would reach by screens: click, type, read, wait.
-- Walk every acceptance line, then the states around it: empty, denied, a reload, the alternate locale (when the product's default is another), right-to-left layout if the product supports it.
-- **Evidence must be causally downstream.** Take a screenshot per acceptance line into `.claude/handoff-queue/<date>/<item>/`, then Read each one against its line. A login wall, a blank page or a screen a broken build would also show is a capture failure, not evidence. The assertion names a value only the change produces ("the price shows 12,000 after the edit"), never "the page rendered". Screenshots and state files never appear in a commit.
-- A bug item is reproduced on a stack from the base branch first, so the before screenshot proves the bug existed.
-- A line that does not hold: fix, re-gate, re-walk. Two rounds still failing: park the item.
+- Every item is walked, a backend-only one too: the walker looks for the screen that shows the effect. When there is none, the report says "no screen shows this effect" and quotes the acceptance outputs.
+- Only a `walk.md` with every acceptance line PASS makes the item Done. Rows the walker added for the states around a line do not block it: a defect there is a finding. Read its screenshots yourself before you accept it.
+- A FAIL goes back to the builder: fix, re-gate, then a new fresh agent walks again. Two failed walks: park the item.
+- A walk that broke the brief (the walker saw the diff, or graded an old build) does not count, either way: get a new one.
+- An acceptance line that is NOT CHECKED: the item is not Done. List it under a "Walk blocked" line in the report with the reason, and count it separately in the headline.
+- **No fresh agent can start:** follow walker.md yourself, and write "walked by its builder" in `walk.md` and in the report. In a milestone queue that item does not merge: it stops on its pushed branch, listed under Decide.
+- Screenshots and state files never appear in a commit.
 
 ## Parking
 
-A parked item gets the tracker's blocked label (for example `glab issue update <iid> --label "<blocked label>"`) or, for a handoff, a Decide line with the file left open. One comment on the issue ("<date>: parked, <the question, the options, a recommendation>"), its branch kept (a milestone run pushes it for the morning; a handoff queue keeps it local), and a line in the report. Every item it blocks stays unready.
+A parked item gets the tracker's blocked label (for example `glab issue update <iid> --label "<blocked label>"`) or, for a handoff, a Decide line with the file left open. One comment on the issue ("<date>: parked, <the question, the options, a recommendation>"), its work kept, and a line in the report. A milestone run pushes the branch for the morning. In a handoff queue the branch is shared, so "revert the item" means: unstage first (`git reset -q -- <the item's paths>`, or git saves the stash and then leaves the changes in place), then `git stash push -u -m "parked: <item>" -- <the item's paths>`. After it, `git status --short -- <the item's paths>` must print nothing: if it does not, stop the run and report. Put the stash message in `queue.md` and in the item's report line. Never use `git clean` or a whole-tree reset: the checkout can hold untracked handoffs and the user's own files. Every item it blocks stays unready.
 
 ## Common mistakes
 
