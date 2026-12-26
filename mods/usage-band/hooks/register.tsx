@@ -12,10 +12,10 @@ import { VERSION } from './version'
 import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, SPANS_AWK, SUMMARY_SH, WINDOW_AWK, beatLine, isoSec, parseQuery, parseSpans, parseWindows, readingLine, windowStarts } from './models'
 import { calibrate } from './calibrate'
 import { costOf, stale as pricesStale } from './prices'
-import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, spanKinds, unpricedSentence, windowKey, windowLabel, windowSpec } from './view'
+import { buildModels, buildView, isRateLimit, layouts, liveLimits, polledFresh, shareSentence, spanKinds, unpricedSentence, windowKey, windowLabel, windowSpec } from './view'
 
 type ClientEl = (p: { key: string; module: string; props: unknown; width: string; height?: string }) => never
-type SvgEl = (p: { source: string; width: number; height: number; alt: string }) => never
+type SvgEl = (p: { source: string; width?: number; height: number; alt: string }) => never
 const PANE = 'usage-band'
 // Surfaces that tore down one of this plugin's Clients: under load the desktop's module frame misses its
 // watchdogs (10s to load, 2s to draw) and takes every instance of the plugin with it. There the sites
@@ -74,54 +74,75 @@ async function findTranscript($: EngineInterface): Promise<string> {
   return path
 }
 
+// Atomic: another window or Lydra may read the file at any moment.
+const writeFile = ($: EngineInterface, file: string, text: string) =>
+  $.process.run(['/bin/sh', '-c', 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv "$1.tmp" "$1"', 'sh', file, text])
+
 // The last rate limits, one small file per account (sessions of one account share it, overwritten in place, so it
 // never grows). Accounts share one config dir, so with no account id nothing is read or written: a file shared by all
 // (limits.json, before 0.12.0) shows one account the other's limits.
-// Shape: {at, limits, plan}. `at` is when the reading was last confirmed: readers (Lydra) call it old after
+// Shape: {at, limits, plan, polled}. `at` is when every row was last confirmed: readers (Lydra) call it old after
 // POLLED_FRESH_MS (view.ts), so every poll moves it. Half a poll keeps two readings at once from writing twice.
+// `polled` is the last poll's time, which a reply's reading written while polling is down does not move: only a poll
+// may stand in for another window's (SHARED_MS).
 const POLL_MS = 60_000
 const KEEP_FRESH_MS = POLL_MS / 2
 let keptAt = 0
+let polledAt = 0
+// When every row held was last confirmed at once.
+let wholeAt = 0
 // The account's plan name, kept in the same file; a failed poll never clears it.
 let plan: string | undefined
 const limitsFile = async ($: EngineInterface) => {
   const id = await accountId($)
   return id ? `${await configDir($)}/usage-band/limits/${id}.json` : undefined
 }
-const isRateLimit = (l: unknown): l is RateLimit => {
-  const r = l as Partial<RateLimit> | null
-  return typeof r?.kind === 'string' && typeof r.percentUsed === 'number' && (r.resetsAt === undefined || typeof r.resetsAt === 'string')
-}
-async function readKeptLimits($: EngineInterface): Promise<{ at?: number; limits: RateLimit[] } | undefined> {
+async function readKeptLimits($: EngineInterface): Promise<{ polled?: number; limits: RateLimit[] } | undefined> {
   const file = await limitsFile($)
   const r = file ? await $.process.run(['cat', file]).catch(() => undefined) : undefined
   if (r?.exitCode !== 0) return undefined
   try {
     const kept: unknown = JSON.parse(r.stdout)
-    const { plan: p, at } = (kept ?? {}) as { plan?: unknown; at?: unknown }
+    const { plan: p, at, polled } = (kept ?? {}) as { plan?: unknown; at?: unknown; polled?: unknown }
     if (typeof p === 'string' && p !== '') plan ??= p
+    if (typeof at === 'number') wholeAt = Math.max(wholeAt, at)
+    if (typeof polled === 'number') polledAt = Math.max(polledAt, polled)
     const list = Array.isArray(kept) ? kept : (kept as { limits?: unknown } | null)?.limits
     // Shared by every session and version: an entry not in this shape would break every draw.
-    return Array.isArray(list) ? { ...(typeof at === 'number' ? { at } : {}), limits: list.filter(isRateLimit) } : undefined
+    return Array.isArray(list) ? { ...(typeof polled === 'number' ? { polled } : {}), limits: list.filter(isRateLimit) } : undefined
   } catch {
     return undefined
   }
 }
-const writeKept = async ($: EngineInterface, list: unknown[], now: number) => {
+const writeKept = async ($: EngineInterface, list: unknown[]) => {
   const file = await limitsFile($)
-  if (file) await $.process.run(['/bin/sh', '-c', 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv "$1.tmp" "$1"', 'sh', file, JSON.stringify({ at: now, limits: list, ...(plan ? { plan } : {}) })])
-  keptAt = now
+  if (file) await writeFile($, file, JSON.stringify({ at: wholeAt, limits: list, ...(plan ? { plan } : {}), ...(polledAt > 0 ? { polled: polledAt } : {}) }))
+  keptAt = await $.clock.now()
+}
+// A terminal can sign in to another account while the session runs: nothing read for the last one may reach the new one's file.
+let signedIn: string | undefined
+async function dropOldAccount($: EngineInterface) {
+  const id = await accountId($)
+  if (id === undefined || id === signedIn) return
+  const switched = signedIn !== undefined
+  signedIn = id
+  if (!switched) return
+  plan = undefined
+  keptAt = polledAt = wholeAt = planAt = 0
+  await update($, stats, s => ({ ...EMPTY, ...s, lastLimits: undefined, limitsAt: undefined }))
 }
 // Written when the reading changed, or the file is older than KEEP_FRESH_MS.
-async function keepLimits($: EngineInterface, limits: RateLimit[]) {
+// from: a poll and a reply with every row confirm them all; a mixed reading holds rows from an older one.
+async function keepLimits($: EngineInterface, limits: RateLimit[], from: 'poll' | 'reply' | 'mixed') {
   const now = await $.clock.now()
+  if (from === 'poll') polledAt = now
   const last = (await load($)).lastLimits
-  // An engine-only reading has no per-model windows: the kept ones stay until their own reset.
-  const carried = limits.some(l => l.kind.startsWith('seven_day_')) ? [] : (last ?? []).filter(l => l.kind.startsWith('seven_day_') && l.resetsAt !== undefined && Date.parse(l.resetsAt) > now)
-  const list = [...limits, ...carried].map(({ kind, percentUsed, resetsAt, ofWeekly, label }) => ({ kind, percentUsed, resetsAt, ofWeekly, label }))
+  const list = limits.map(({ kind, percentUsed, resetsAt, ofWeekly, label }) => ({ kind, percentUsed, resetsAt, ofWeekly, label }))
   const same = JSON.stringify(list) === JSON.stringify(last ?? null)
   if (same && now - keptAt < KEEP_FRESH_MS) return
-  await writeKept($, list, now)
+  // The file has one age for all its rows, so an old row keeps the old age.
+  if (from !== 'mixed' || wholeAt === 0) wholeAt = now
+  await writeKept($, list)
   if (!same) await update($, stats, s => ({ ...EMPTY, ...s, lastLimits: JSON.parse(JSON.stringify(list)) }))
 }
 
@@ -159,7 +180,7 @@ async function pollPlan($: EngineInterface) {
     if (found === undefined || found === plan) return
     plan = found
     const list = (await load($)).lastLimits
-    if (list) await writeKept($, list, now)
+    if (list) await writeKept($, list)
   } catch {}
 }
 
@@ -203,15 +224,16 @@ export function parseUsage(text: string): RateLimit[] {
 async function pollLimits($: EngineInterface) {
   const now = await $.clock.now()
   if (polling) return
+  await dropOldAccount($)
   // Fast turns would fetch once each; the timer's period is the freshness that matters.
   const at = (await load($)).limitsAt
   if (at !== undefined && now - at < POLL_MS / 2) return
   polling = true
   try {
     const shared = await readKeptLimits($)
-    if (shared?.at !== undefined && shared.limits.length > 0 && shared.at <= now && now - shared.at < SHARED_MS) {
-      keptAt = shared.at
-      await update($, stats, s => ({ ...EMPTY, ...s, lastLimits: shared.limits, limitsAt: shared.at }))
+    if (shared?.polled !== undefined && shared.limits.length > 0 && shared.polled <= now && now - shared.polled < SHARED_MS) {
+      keptAt = shared.polled
+      await update($, stats, s => ({ ...EMPTY, ...s, lastLimits: shared.limits, limitsAt: shared.polled }))
       // The window that polled it has logged it.
       const acc = await accountTag($)
       for (const l of shared.limits) if (l.resetsAt !== undefined && Number.isFinite(Date.parse(l.resetsAt))) written.set(readingId(acc, l.kind, windowKey(l.resetsAt)), l.percentUsed)
@@ -226,7 +248,7 @@ async function pollLimits($: EngineInterface) {
       backoffUntil = now + BACKOFF_MS
       return
     }
-    await keepLimits($, limits)
+    await keepLimits($, limits, 'poll')
     // After the fetch: the reading is as old as the response, and a request that opens a window may land during the fetch.
     const readAt = await $.clock.now()
     await update($, stats, s => ({ ...EMPTY, ...s, limitsAt: now }))
@@ -263,26 +285,31 @@ const SCAN_RUNS = 40
 const SCAN_MS = 300_000
 // Below SCAN_MS, so the first timer to fire after it renews the shared summary for every window.
 const SUMMARY_MIN = 4
+// A scan locked out or cut short leaves this window's messages unread; it asks again this soon, not at the next timer.
+const SCAN_AGAIN_MS = 60_000
 let scanning = false
+let scanAgain = false
 let parityWanted = false
+// Counts the times this window had messages to find, and the count a complete scan last covered.
+let ownUse = 0
+let ownRead = 0
 let lastQuery = ''
 let lastSummary = ''
 // The scan and the period query each take seconds and grow with the ledger, so windows share them: an idle window has no
 // use of its own to add, and reads the summary another window left. own: this window has messages to find.
 async function scanModels($: EngineInterface, parity = false, own = parity) {
-  if (scanning) {
-    parityWanted ||= parity
-    return
-  }
-  scanning = true
+  if (own) ownUse++
   parityWanted ||= parity
+  if (scanning) return
+  scanning = true
+  let failed = false
   try {
     const dir = await modelsDir($)
     const periods = async (ledger: string) => {
       const { D, W, M } = windowStarts(await $.clock.now())
       return $.process.run(['/bin/sh', '-c', SUMMARY_SH, 'sh', `${dir}/summary`, String(SUMMARY_MIN), ledger, MODELS_QUERY_AWK, D, W, M])
     }
-    if (!own && !(await isActive($))) {
+    if (ownUse === ownRead && !(await isActive($))) {
       const q = await periods('')
       if (q.exitCode === 0) {
         if (q.stdout !== lastSummary) await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: false, modelsError: undefined }))
@@ -292,37 +319,53 @@ async function scanModels($: EngineInterface, parity = false, own = parity) {
     }
     for (let run = 0; run < SCAN_RUNS; run++) {
       const started = await $.clock.now()
+      const use = ownUse
       const r = await $.process.run(['/bin/sh', '-c', MODELS_SH, 'sh', `${await configDir($)}/projects`, dir, MODELS_AWK, String(SCAN_BYTES)], { timeoutMs: 120_000 })
       // 3: another session holds the lock; its ledger is read below all the same.
       if (r.exitCode !== 0 && r.exitCode !== 3) throw new Error(`models scan exited ${r.exitCode}: ${r.stderr.slice(0, 120)}`)
       const more = r.exitCode === 0 && r.stdout.includes('more')
+      const complete = r.exitCode === 0 && !more
       // Only a scan that read everything may leave a summary for the others.
       let q = more ? undefined : await periods(r.exitCode === 0 ? `${dir}/ledger.2` : '')
       if (q === undefined || q.exitCode === 4) {
         const { D, W, M } = windowStarts(await $.clock.now())
         q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `D=${D}`, '-v', `W=${W}`, '-v', `M=${M}`, MODELS_QUERY_AWK, `${dir}/ledger.2`])
       }
+      // The window that holds the lock has not made the ledger yet: the pane keeps saying that it reads.
+      if (r.exitCode === 3 && q.exitCode !== 0) break
       if (q.exitCode !== 0) throw new Error(`models query exited ${q.exitCode}`)
       lastSummary = q.stdout
-      const check = parityWanted && !more ? await sessionParity($, dir) : undefined
+      // A turn that ended during the scan is not in the ledger yet: its check waits for the next one.
+      const check = parityWanted && complete && ownUse === use ? await sessionParity($, dir) : undefined
       if (check !== undefined) parityWanted = false
       // Only after a scan that read everything: a locked-out or partial one leaves the ledger behind, so the old windows stay.
-      const found = r.exitCode === 0 && !more ? await sessionWindows($, dir, started) : undefined
-      const calibration = r.exitCode === 0 && !more ? await fitRates($, dir, started) : undefined
+      const found = complete ? await sessionWindows($, dir, started) : undefined
+      const calibration = complete ? await fitRates($, dir, started) : undefined
       if (calibration !== undefined) lastCalibration = calibration
       // An idle run that finds the same figures redraws nothing.
-      const key = `${q.stdout}|${more}|${JSON.stringify(found)}|${JSON.stringify(lastCalibration)}`
+      const key = `${q.stdout}|${r.exitCode}|${more}|${JSON.stringify(found)}|${JSON.stringify(lastCalibration)}`
       if (key !== lastQuery || check !== undefined)
-        await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: more, modelsError: undefined, ...(check !== undefined ? { parity: check } : {}), ...(found !== undefined ? { windows: found } : {}), ...(calibration !== undefined ? { calibration } : {}) }))
+        await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), ...(r.exitCode === 0 ? { modelsMore: more } : {}), modelsError: undefined, ...(check !== undefined ? { parity: check } : {}), ...(found !== undefined ? { windows: found } : {}), ...(calibration !== undefined ? { calibration } : {}) }))
       lastQuery = key
+      if (complete) ownRead = use
       if (!more) break
     }
     await pruneLogs($, dir)
   } catch (err) {
+    failed = true
+    // The next good run must redraw even with the same figures: it clears the error.
+    lastQuery = lastSummary = ''
     await update($, stats, s => ({ ...EMPTY, ...s, modelsError: String(err).slice(0, 160) }))
   } finally {
     scanning = false
   }
+  // A failure waits for the timer, so a broken scan does not run every minute.
+  if (failed || scanAgain || ownUse === ownRead) return
+  scanAgain = true
+  $.clock.after(SCAN_AGAIN_MS, () => {
+    scanAgain = false
+    void scanModels($)
+  })
 }
 // Rotates beats and readings to .1 past the size limit, keeping 8 days (the 7-day window plus a day), from the scan timer.
 const pruneLogs = async ($: EngineInterface, dir: string) => {
@@ -508,7 +551,7 @@ export const register: Register = (on, options) => {
       if (!t) return { text: FRAME_USAGE }
       // A label-less frame keeps the label already in the file; only its strip goes off.
       const label = t.label || mine?.label || ''
-      await $.process.run(['/bin/sh', '-c', 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv "$1.tmp" "$1"', 'sh', file, JSON.stringify({ label, color: t.color, side: t.side, at: await $.clock.now() })])
+      await writeFile($, file, JSON.stringify({ label, color: t.color, side: t.side, at: await $.clock.now() }))
     }
     await syncFrames($)
     if (word.toLowerCase() === 'off') return { text: 'Frame removed.' }
@@ -553,13 +596,14 @@ export const register: Register = (on, options) => {
     await beat($).catch(() => undefined)
     if (e.agentId !== undefined) return done
     const usage = await $.session.usage().catch(() => undefined)
-    // The polled figure is the account's; the reply's only fills in when polling is down. A fetch has no timeout, so it runs from a timer.
+    // The polled figure is the account's; the reply's only fills in when polling is down. A fetch may take its whole timeout, so it runs from a timer.
     $.clock.after(1, () => void pollLimits($))
     if (usage && usage.rateLimits.length > 0) {
+      await dropOldAccount($)
       const [s, now] = [await load($), await $.clock.now()]
       const { limits, stale } = liveLimits(s, usage, now)
       // Not while a newer reading of the account is kept: writing the reply's over it would date an old figure as new.
-      if (!polledFresh(s, now) && !stale.has('five_hour') && !stale.has('seven_day')) await keepLimits($, limits).catch(() => undefined)
+      if (!polledFresh(s, now) && !stale.has('five_hour') && !stale.has('seven_day')) await keepLimits($, limits, stale.size > 0 ? 'mixed' : 'reply').catch(() => undefined)
     }
     const usd = usage?.cost?.usd
     if (usd !== undefined) {

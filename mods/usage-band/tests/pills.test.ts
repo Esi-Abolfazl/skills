@@ -36,7 +36,7 @@ describe('pills', () => {
   })
 
   test('lays pills out as two rows of equal-width columns, escaped, with no panel', () => {
-    const pill: Pill = { tone: 'cost', glyph: '$', title: '<x>', segs: [{ kind: 'icon', name: 'coin' }, { kind: 'text', s: '$4.32' }] }
+    const pill: Pill = { tone: 'cost', glyph: '$', title: 't', segs: [{ kind: 'icon', name: 'coin' }, { kind: 'text', s: '<x>' }] }
     const wide: Pill = { ...pill, segs: [...pill.segs, { kind: 'text', s: 'longer text' }] }
     const { source, width, height } = bandSvg([[[pill, wide], [pill, undefined], [undefined, undefined]]])
     expect(source.includes('&lt;x&gt;')).toBe(true)
@@ -46,7 +46,7 @@ describe('pills', () => {
     expect(height).toBe(2 * H + GAP)
     expect(width).toBe(pillWidth(wide) + GAP + pillWidth(pill))
     expect(source.match(new RegExp(`width="${pillWidth(wide)}"`, 'g'))?.length).toBe(2)
-    expect(bandText([pill])).toBe('$ $4.32')
+    expect(bandText([pill])).toBe('$ <x>')
   })
 
   test('a column of one pill draws it two rows tall, its second line on the lower row', () => {

@@ -62,7 +62,8 @@ describe('kept limits', () => {
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     })
     on('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 0, window: 1_000_000, percent: 0 }, rateLimits, cost: { usd: 1 } } }))
-    on('clock.now', () => ({ value: NOW }))
+    let now = NOW
+    on('clock.now', () => ({ value: now }))
     on('turn.complete', () => ({ text: '' }))
     const turn = { answer: '', durationMs: 0, isAborted: false, turnId: 't', reason: 'answer' } as const
 
@@ -70,7 +71,11 @@ describe('kept limits', () => {
     await $.turn.complete(turn)
     expect(script).toContain('"$1.tmp" && mv "$1.tmp" "$1"')
     rateLimits = [{ ...WEEK, percentUsed: 50 }]
+    now += 3_600_000
     await $.turn.complete(turn)
+    // The Fable row was not read again, so the file is not dated now; and no poll wrote it, so none may adopt it.
+    expect(JSON.parse(file).at).toBe(NOW)
+    expect(JSON.parse(file).polled).toBeUndefined()
     expect(JSON.parse(file).limits.map((l: { kind: string }) => l.kind)).toEqual(['seven_day', 'seven_day_fable'])
     expect(JSON.parse(file).limits[1].label).toBe('Fable')
   })

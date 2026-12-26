@@ -1,6 +1,6 @@
 {
   "name": "usage-band",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Pill band above the prompt: 5h/7d limits, tokens, context, compactions, agent time, cost, tests",
   "types": "./types/index.d.ts",
   "author": {
@@ -8,6 +8,9 @@
   },
   "repository": "https://github.com/Esi-Abolfazl/skills",
   "license": "MIT",
+  "network": {
+    "hosts": ["api.anthropic.com"]
+  },
   "userConfig": {
     "accountFrames": {
       "type": "string",

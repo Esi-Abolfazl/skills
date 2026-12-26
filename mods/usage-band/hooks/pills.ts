@@ -133,7 +133,7 @@ function drawPill(p: Pill, x: number, y: number, w = pillWidth(p), h = H): strin
   const bar = p.segs.find(s => s.kind === 'bar') as Extract<Seg, { kind: 'bar' }> | undefined
   const tint = p.alert && bar ? meterColor(bar.pct) : GREY
   const al = tint !== GREY ? ` style="--al:${tint}"` : ''
-  let out = `<g class="${p.tone}${a}"${al}><title>${esc(p.title)}</title><rect class="bg" x="${x}" y="${y}" width="${w}" height="${h}" rx="${RADIUS}"/>`
+  let out = `<g class="${p.tone}${a}"${al}><rect class="bg" x="${x}" y="${y}" width="${w}" height="${h}" rx="${RADIUS}"/>`
   if (dot) {
     const s = H - 2 * DOT_INSET
     const tx = left + ICON / 2 - s / 2

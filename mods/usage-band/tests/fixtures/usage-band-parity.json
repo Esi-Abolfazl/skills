@@ -6,7 +6,8 @@
     "weeklyMs": 604800000,
     "pollFreshMs": 180000,
     "warnAt": 60,
-    "hotAt": 85
+    "hotAt": 85,
+    "paceFromPct": 10
   },
   "limits": [
     {
@@ -1241,6 +1242,108 @@
             "mark": 27.77777777777778,
             "fullInMs": 10015015,
             "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "5h 10% after 5% of the window: too early for pace",
+      "from": "view.ts readLimit, PACE_FROM",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792151999000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 10,
+            "resetsAt": "2026-10-16T16:45:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792151999000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 10,
+            "resetsAt": "2026-10-16T16:45:00.000Z",
+            "leftMs": 17100000,
+            "mark": 5.000000000000004,
+            "fullInMs": null,
+            "alert": null,
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "5h 20% after 12% of the window: pace gives warn",
+      "from": "view.ts readLimit, PACE_FROM",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792151999000,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "percentUsed": 20,
+            "resetsAt": "2026-10-16T16:24:00.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792151999000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "five_hour",
+            "label": "5-hour",
+            "pct": 20,
+            "resetsAt": "2026-10-16T16:24:00.000Z",
+            "leftMs": 15840000,
+            "mark": 12,
+            "fullInMs": 8640000,
+            "alert": "warn",
+            "ofWeekly": null
+          }
+        ],
+        "split": null
+      }
+    },
+    {
+      "name": "7d 20% after 9% of the window: too early for pace",
+      "from": "view.ts readLimit, PACE_FROM",
+      "nowMs": 1792152000000,
+      "file": {
+        "at": 1792151999000,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "percentUsed": 20,
+            "resetsAt": "2026-10-22T20:52:48.000Z"
+          }
+        ]
+      },
+      "expect": {
+        "state": "ok",
+        "at": 1792151999000,
+        "plan": null,
+        "limits": [
+          {
+            "kind": "seven_day",
+            "label": "7-day",
+            "pct": 20,
+            "resetsAt": "2026-10-22T20:52:48.000Z",
+            "leftMs": 550368000,
+            "mark": 8.999999999999996,
+            "fullInMs": null,
+            "alert": null,
             "ofWeekly": null
           }
         ],

@@ -12,14 +12,16 @@ export default function Header(props: Props, surface: ClientSurface<State>) {
     const hover = e.type === 'leave' ? false : e.type === 'enter' || e.type === 'move' ? true : surface.state?.hover
     if (hover !== surface.state?.hover) surface.setState({ hover })
   })
+  // Breaks only after a "·", so a narrow pane never splits a figure from its name.
+  const summary = props.summary.replace(/(?<!·) /g, '\u00a0')
   return (
     <Box flexDirection="row" justifyContent="space-between" width="100%">
-      <Text>
+      <Box flexShrink={0}><Text>
         {/* One triangle pair: › and ⌄ sit on different baselines in the desktop's font. */}
         <Text dimColor>{props.open ? '▾  ' : '▸  '}</Text>
         <Text bold>{props.title}</Text>
-      </Text>
-      {!props.open && <Text dimColor={!surface.state?.hover}>{props.summary}</Text>}
+      </Text></Box>
+      {!props.open && <Box flexShrink={1} marginLeft={2}><Text dimColor={!surface.state?.hover}>{summary}</Text></Box>}
     </Box>
   )
 }

@@ -19,7 +19,10 @@ export type Limit = { kind: string; label?: string; pct: number; left?: number; 
 
 const worse = (a?: Alert, b?: Alert): Alert | undefined => (a === 'hot' || b === 'hot' ? 'hot' : a ?? b)
 
-// Pace: usage per elapsed ms, carried forward. Warns only when the window fills before it resets.
+// Pace: usage per elapsed ms, carried forward. Warns only when the window fills before it resets, and only once this much of
+// the window has passed: early on a few percent project to anything. Of 78 five-hour windows on one Mac, 10% (30 minutes)
+// kept all 4 warnings that came true and cut the false ones from 22 to 8. Lydra's limits.rs holds the same number.
+const PACE_FROM = 10
 export function readLimit(usage: SessionUsage, kind: string, now: number): Limit | undefined {
   const l = usage.rateLimits.find(r => r.kind === kind)
   if (l === undefined) return undefined
@@ -27,7 +30,7 @@ export function readLimit(usage: SessionUsage, kind: string, now: number): Limit
   const mark = windowMark(kind, l.resetsAt, now)
   const span = windowSpan(kind)
   let fullIn: number | undefined
-  if (mark !== undefined && span !== undefined && left !== undefined && mark > 0 && l.percentUsed > 0 && l.percentUsed < 100) {
+  if (mark !== undefined && span !== undefined && left !== undefined && mark >= PACE_FROM && l.percentUsed > 0 && l.percentUsed < 100) {
     const msPerPct = (span * (mark / 100)) / l.percentUsed
     const ms = (100 - l.percentUsed) * msPerPct
     if (ms < left) fullIn = Math.round(ms)
@@ -62,6 +65,12 @@ export const cacheRate = (s: Stats) => {
 // A reading polled from the account within this long beats the engine's, which only this session's replies move.
 const POLLED_FRESH_MS = 180_000
 export const polledFresh = (s: Stats, now: number) => s.limitsAt !== undefined && now - s.limitsAt < POLLED_FRESH_MS && (s.lastLimits?.length ?? 0) > 0
+
+// The limits file is shared by every session and version, so an entry not in this shape is dropped.
+export const isRateLimit = (l: unknown): l is RateLimit => {
+  const r = l as Partial<RateLimit> | null
+  return typeof r?.kind === 'string' && typeof r.percentUsed === 'number' && (r.resetsAt === undefined || typeof r.resetsAt === 'string')
+}
 
 // A kept reading is good until its window resets; after that its figure means nothing.
 export const keptLimits = (kept: RateLimit[], now: number) => kept.filter(l => l.resetsAt === undefined || Date.parse(l.resetsAt) > now)
@@ -130,7 +139,7 @@ export function sessionShare(pct: number, rows: WindowUse[], cal?: Calibration):
   return Math.abs(a! - b!) > gapLimit(figure) || Math.abs(figure - (a! + b!) / 2) > gapLimit(figure) ? undefined : { pct: figure }
 }
 
-// The one wording of a share's figure. legend (band): "≈9%", "<1%". words (tooltip, pane): "about 9%", "less than 1%".
+// The one wording of a share's figure. legend (band): "≈9%", "<1%". words (alt text, pane): "about 9%", "less than 1%".
 export function shareFigure(s: Share, form: 'legend' | 'words'): string {
   const n = Math.round(s.pct)
   if (s.pct < 0.5) return form === 'legend' ? '<1%' : 'less than 1%'

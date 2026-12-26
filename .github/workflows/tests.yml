@@ -32,3 +32,4 @@ jobs:
           node-version: 24
       - run: node --experimental-strip-types mods/usage-band/bench/turns.mjs
       - run: node --experimental-strip-types mods/usage-band/bench/models.mjs
+      - run: node --experimental-strip-types mods/usage-band/bench/lydra.mjs

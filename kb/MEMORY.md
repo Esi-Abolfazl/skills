@@ -14,4 +14,5 @@ What this repo has learned: the owner's answers, rules they set, and mistakes no
 ## Reference
 - [macOS runner queue timeout](macos-runner-queue-timeout.md) · 15m "not acquired by Runner" is GitHub, not code
 - [Dev mod gets default options](dev-mod-gets-default-options.md) · use /usage-band frame to test frames
+- [usage-band pane and tooltips](usage-band-pane-and-tooltips.md) · no card tooltips, no small pane form; log what the app sends before building for it
 - [Run mod tests](run-mod-tests.md) · claude plugin test <mod path>
