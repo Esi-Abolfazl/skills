@@ -59,7 +59,7 @@ How a project enforces it: wrap break-down in its own command or agent with only
 5. **Apply the lens.** For each candidate answer, before proposing it:
    - **Who feels it:** the buyer, the seller, staff, an admin, or the next agent session.
    - **What is wrong or missing:** stated as a problem, with `file:line` evidence if it exists.
-   - **Which iteration needs it** (per `board.md` § Placement): the **first** iteration whose demo script cannot be walked without it. A prerequisite belongs to the iteration that first depends on it, not an earlier one "because it's foundational". A candidate no iteration's demo needs is a later iteration, the inbox, or anti-goal material; never add a demo step to justify a placement. A demo step you do propose is a `demo-step` job in the list below.
+   - **Which iteration needs it:** apply `board.md` § Placement. A candidate no iteration's demo needs is a later iteration, the inbox, or anti-goal material; never add a demo step to justify a placement. A demo step you do propose is a `demo-step` job in the list below.
    - **Observable "Done when" lines:** what a user, staff member or failing check can see. "Cleaner", "more robust", "better DX" are not observable.
 
    Prefer the correctness bug a user would feel over the refactor that reads nicer. Prefer a rule that moves from prose into a gate over a rule restated in another document.
@@ -86,7 +86,7 @@ A commit (`git show <sha>`) is accepted as design input for a candidate that alr
 |---|---|
 | Answering from general PM sense without opening the project's docs | Judge step 2 comes first, every time; the docs routinely forbid the "obvious" feature. |
 | A quote with no path, or a path with no quote | Every doc citation is both: `PRODUCT.md` "No other emails in v1". |
-| Writing board files during a break-down, even when asked to "just create it" | Break down proposes and has no write tool; decline, emit the proposal and the board jobs. |
+| Writing board files during a break-down, even when asked to "just create it" | Break down proposes and writes nothing; decline, emit the proposal and the board jobs. |
 | Refusing a board write because the project has no board | `board.md` § Which board: create the default one and say so. |
 | Linking a promoted handoff instead of moving it | `board.md` § promote: `git mv` it to a brief, or a queue run builds it again. |
 | Deciding an open question because the default looks reasonable | Use the default, label it, name the owner. |

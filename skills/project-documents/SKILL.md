@@ -82,11 +82,12 @@ assertion that it passed.** You are the only reviewer this work gets before the 
 1. **Gates**: run the project's gate command (named in the instruction file's gates
    section) and paste its summary. A gate you skipped or filtered (`| grep -v ...`) is not
    a passing gate: say what you excluded and why.
-2. **Every acceptance criterion carries its proof**: the test name (`file: "test title"`)
-   or `manual §N` with the reason automation can't judge it. Every feature ships with its
-   test: a backend slice gets tests in the module's test project (happy path plus
-   denial/validation); a web feature gets an end-to-end spec. Use the project's own test
-   layout, and its repo check or architecture tests that enforce this.
+2. **Every acceptance criterion carries its proof**: the test name (`file: "test title"`),
+   the pasted output of a check you ran, or `manual §N` with the reason automation can't
+   judge it. The test policy in the project's or the user's instruction file decides which
+   tests stay. With no policy, a backend slice gets a happy-path and a denial test, and a
+   web feature gets an end-to-end spec. Use the project's own test layout, and its repo
+   check or architecture tests that enforce this.
 3. **Manual QA script written**: a **Setup** line first (which user, seed state, env
    flags), then 5 to 10 numbered steps with exact expected results ("row shows status
    `sent`", not "check it works"). Only what automation can't judge: feel, copy, layout,

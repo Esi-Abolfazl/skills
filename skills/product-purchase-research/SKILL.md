@@ -1,6 +1,6 @@
 ---
 name: product-purchase-research
-description: Use when the user wants a product recommendation, comparison, or shopping research for something physical to buy — coffee gear, hardware, electronics, cases — including "which should I get" and "better alternatives to X" questions, price checks, and availability checks. Not for supplements, vitamins, or other nutrition products (dosing and safety questions are out of scope).
+description: Use when the user wants a product recommendation, comparison, or shopping research for something physical to buy (coffee gear, hardware, electronics, cases), including "which should I get" and "better alternatives to X" questions, price checks, and availability checks. Not for supplements, vitamins, or other nutrition products (dosing and safety questions are out of scope).
 ---
 
 # Product purchase research
@@ -26,20 +26,20 @@ their machine, outside this skill so updates never touch it:
 It is the only record of these facts.
 
 - **Every run, first:** read the profile and show it as one compact
-  block — region and destination, each market with its stores and
+  block: region and destination, each market with its stores and
   shipping, store kinds, dealbreakers, plus the file path and where
   the store notes are (section 3), so the user sees what this research
   is limited to and where to change it. An optional `## Store notes`
   section names a private skill or file that holds them; it is never
   asked or written unless the user names a place.
 - **Any field still `(not set)`** (all of them on the first run, when
-  the file doesn't exist yet): ask for every one in a single message —
+  the file doesn't exist yet): ask for every one in a single message:
   region and every delivery destination, the markets they can buy from and
   how goods reach them (direct, or a forwarder with its fee basis), the
   stores or kinds of stores to check. Write the answers in the format
   below, creating the folder if needed. A question the user skips or
   can't answer is written as `unknown` (`any` for stores, `none` for
-  dealbreakers), never left `(not set)`, so it is not asked again —
+  dealbreakers), never left `(not set)`, so it is not asked again,
   except the delivery destination and the markets, which research
   needs: those stay `(not set)` and are asked on every run until
   answered.
@@ -50,7 +50,7 @@ It is the only record of these facts.
   `unknown` shipping fee becomes a labelled estimate (section 4).
 - **Changes anytime:** the user may edit the file by hand, or ask
   ("add <store> to <market>", "drop <market>", "lift the <brand> ban");
-  a request like that is the go-ahead — update the file and show the
+  a request like that is the go-ahead: update the file and show the
   new block. A market added here or on the first run whose reader
   skill isn't installed gets the install question (section 3, Reader
   skills first) right away, as that run's one ask. Facts you only
@@ -75,7 +75,7 @@ A field reading `(not set)` is asked on the next run.
 - <market> · stores: <store names, or "any">; shipping: <direct | forwarder, fee basis | unknown; one per destination when they differ>; confirmed: <YYYY-MM>
 
 ## Store kinds
-- <e.g. official brand stores, large marketplaces, second-hand listings — or "any">
+- <e.g. official brand stores, large marketplaces, second-hand listings; or "any">
 
 ## Dealbreakers
 - <refused product or attribute; a store as "Store: <domain> · <its name in seller lists>"; or "none">
@@ -85,7 +85,7 @@ A field reading `(not set)` is asked on the next run.
 
 - Optimize for the user's stated real-world use, never for the most
   premium or best-specced option. Example correction: a Pelican hard
-  case was rejected as "overkill — I want to put it in my backpack";
+  case was rejected as "overkill, I want to put it in my backpack";
   everyday-carry and size constraints are hard requirements.
 - For mixed use, prefer the balanced option: good at both beats great
   at one use and cheap at the other (e.g. one grinder that handles
@@ -153,8 +153,8 @@ partial, never ✓.
 
 - Never recommend an option sold only outside the profile's markets
   (section 0).
-- Check every market — at its listed stores, or stores of its listed
-  kinds — for every serious candidate; never stop at the first one
+- Check every market for every serious candidate, at its listed stores
+  or stores of its listed kinds; never stop at the first one
   that has it. A serious candidate is one on the shortlist: it passes
   every hard constraint and dealbreaker. One that fails a constraint
   leaves the shortlist and gets no more market checks; the report
@@ -195,9 +195,7 @@ partial, never ✓.
   row partial with the counts. When web search returns nothing usable
   in the market's language, run the chaining round through the
   market's own store search instead, and say so. Both framings and
-  the chaining round come out of the subagent's 15 searches. The 70%
-  is a starting default borrowed from literature search, not yet tuned
-  for shopping.
+  the chaining round come out of the subagent's 15 searches.
   When review sites and forums cover none of the makers the market's
   stores list (local or unbranded goods), both framings run inside the
   market: one store's own search against a price aggregator, or the
@@ -286,7 +284,7 @@ pages and specs.
   unchecked; the controller opens those afterwards, one at a time.
   Each page gets one load and 30 s of waiting (set the browser tool's
   own timeout to 30 s where it has one). A load that errors, hangs
-  (one store page once took 513 s) or is still blank after that: the
+  or is still blank after that: the
   store is unchecked apart from labelled search summaries (step 3),
   the report says why, and the browser doesn't load that site again
   this session.
@@ -374,7 +372,8 @@ pages and specs.
   refund, is a note with its conditions, never subtracted.
 - Per-unit across variants: open every pack size and variant on the
   product page (1-pack, 2-pack, bundles) and price the quantity the
-  user needs from each (unit price × count). Recommend the cheapest
+  user needs from each (unit price × count). "Around 6" is a range:
+  compare the unit price of every pack near it. Recommend the cheapest
   combination and show the arithmetic; a multi-pack is not assumed
   cheaper.
 - A calculator or formula input you had to estimate (a box size, a
