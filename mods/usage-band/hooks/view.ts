@@ -13,8 +13,9 @@ export type Detail = 0 | 1 | 2
 
 // This session's share of a limit, in percent of the limit: always an estimate (hooks/models.ts rule 4).
 export type Share = { pct: number }
-// stale: a reading kept from before this session's first reply; its pace is not projected.
-export type Limit = { kind: string; label?: string; pct: number; left?: number; mark?: number; fullIn?: number; alert?: Alert; stale?: boolean; session?: Share }
+// stale: the last reading seen, not a live one; its pace is not projected.
+// unpriced: models of this session in the window that have no price here, so its share cannot be worked out.
+export type Limit = { kind: string; label?: string; pct: number; left?: number; mark?: number; fullIn?: number; alert?: Alert; stale?: boolean; session?: Share; unpriced?: string[] }
 
 const worse = (a?: Alert, b?: Alert): Alert | undefined => (a === 'hot' || b === 'hot' ? 'hot' : a ?? b)
 
@@ -138,6 +139,7 @@ export function shareFigure(s: Share, form: 'legend' | 'words'): string {
 
 // The pane's sentence: "This session used about 14% of the 5-hour limit."
 export const shareSentence = (s: Share, limit: string) => `This session used ${shareFigure(s, 'words')} of the ${limit} limit.`
+export const unpricedSentence = (models: string[]) => `This session's share is hidden: usage-band has no price for ${models.join(', ')} yet.`
 
 export function limitPill(l: Limit | undefined, detail: Detail): Pill | undefined {
   if (l === undefined) return undefined
@@ -149,18 +151,20 @@ export function limitPill(l: Limit | undefined, detail: Detail): Pill | undefine
     glyph: '',
     alert: l.alert,
     title:
-      (l.stale ? 'Last seen, before this session\'s first reply. ' : '') +
+      (l.stale ? 'Last known reading, not a live one. ' : '') +
       `${windowLabel(l.kind, 'long')} limit: ${pct}% used` +
       (l.left !== undefined ? `, resets in ${fmtSpan(l.left)}` : '') +
       (l.fullIn !== undefined ? `. At this pace it is full in ${fmtSpan(l.fullIn)}, before the reset` : '') +
       '. The tick is how far through the window the clock is.' +
-      (share ? ` This session: ${shareFigure(share, 'words')} of the limit.` : ''),
+      (share ? ` This session: ${shareFigure(share, 'words')} of the limit.` : '') +
+      (l.unpriced ? ` ${unpricedSentence(l.unpriced)}` : ''),
     segs: [
       { kind: 'icon', name: is5h ? 'gauge' : 'calendar' },
       { kind: 'text', s: windowLabel(l.kind, 'short'), dim: true },
       { kind: 'bar', pct: l.pct, mark: l.mark, share: share?.pct },
       { kind: 'text', s: `${pct}%`, bold: !l.stale, dim: l.stale },
       ...(share ? ([{ kind: 'legend', s: shareFigure(share, 'legend'), pct: l.pct }] as const) : []),
+      ...(l.unpriced ? ([{ kind: 'text', s: 'no price', warn: true }] as const) : []),
       ...(detail >= 2 && l.fullIn !== undefined ? ([{ kind: 'text', s: `full ${fmtSpan(l.fullIn)}`, warn: true }] as const) : []),
       ...(l.left !== undefined ? ([{ kind: 'sep' }, { kind: 'icon', name: 'history', dim: true }, { kind: 'text', s: fmtSpan(l.left), dim: true }] as const) : []),
     ],
@@ -228,11 +232,26 @@ export type View = {
   cache?: number
 }
 
-// The limits the band and pane draw: a fresh poll, else the engine's, else the last kept, minus windows since reset.
-export function liveLimits(s: Stats, usage: SessionUsage, now: number): { limits: RateLimit[]; stale: boolean } {
-  const polled = polledFresh(s, now)
-  const stale = !polled && usage.rateLimits.length === 0 && (s.lastLimits?.length ?? 0) > 0
-  return { limits: polled || stale ? keptLimits(s.lastLimits!, now) : (usage.rateLimits as RateLimit[]), stale }
+// Neither the engine's reading nor the kept one says when it was taken, but use only rises within a window: the later
+// window, then the higher percent, is the newer. A point of slack, since the two round differently.
+const isNewer = (kept: RateLimit, engine: RateLimit) => {
+  if (kept.resetsAt === undefined || engine.resetsAt === undefined) return false
+  const [k, e] = [windowKey(kept.resetsAt), windowKey(engine.resetsAt)]
+  return k === e ? kept.percentUsed >= engine.percentUsed + 1 : k > e
+}
+
+// The limits the band and pane draw, minus windows since reset: a fresh poll, else for each kind the newer of the engine's
+// reading and the kept one. stale: the kinds drawn from the kept one.
+export function liveLimits(s: Stats, usage: SessionUsage, now: number): { limits: RateLimit[]; stale: ReadonlySet<string> } {
+  const kept = keptLimits(s.lastLimits ?? [], now)
+  if (polledFresh(s, now)) return { limits: kept, stale: new Set() }
+  const engine = keptLimits(usage.rateLimits as RateLimit[], now)
+  const old = kept.filter(k => {
+    const e = engine.find(l => l.kind === k.kind)
+    return e === undefined || isNewer(k, e)
+  })
+  const stale = new Set(old.map(l => l.kind))
+  return { limits: [...engine.filter(l => !stale.has(l.kind)), ...old], stale }
 }
 
 export function buildView(s: Stats, usage: SessionUsage, now: number): View {
@@ -245,13 +264,17 @@ export function buildView(s: Stats, usage: SessionUsage, now: number): View {
     if (s.modelsMore || r?.resetsAt === undefined || s.windows === undefined) return l
     const key = windowKey(r.resetsAt)
     const rows = s.windows.filter(w => w.kind === l.kind && w.key === key)
+    const unpriced = [...new Set(rows.filter(w => costOf(w.model, w) === undefined).map(w => w.model))]
+    if (unpriced.length > 0) return { ...l, unpriced }
     const session = rows.length > 0 ? sessionShare(l.pct, rows, s.calibration?.find(c => c.kind === l.kind)) : undefined
     return session ? { ...l, session } : l
   }
-  const limits = [readLimit(live, 'five_hour', now), readLimit(live, 'seven_day', now)].map(l =>
-    l && withShare(stale ? { ...l, stale: true, fullIn: undefined, alert: level(l.pct) } : l),
-  )
-  const extras = live.rateLimits.filter(r => r.kind.startsWith('seven_day_')).flatMap(r => readLimit(live, r.kind, now) ?? []).map(withShare)
+  const read = (kind: string) => {
+    const l = readLimit(live, kind, now)
+    return l && withShare(stale.has(kind) ? { ...l, stale: true, fullIn: undefined, alert: level(l.pct) } : l)
+  }
+  const limits = [read('five_hour'), read('seven_day')]
+  const extras = live.rateLimits.filter(r => r.kind.startsWith('seven_day_')).flatMap(r => read(r.kind) ?? [])
   const shares = live.rateLimits.flatMap(r => {
     const of = (r as RateLimit).ofWeekly
     return r.kind.startsWith('seven_day_') && typeof of === 'number' ? [{ label: windowLabel(r.kind, 'short', (r as RateLimit).label).replace(/ 7d$/, ''), pct: of }] : []

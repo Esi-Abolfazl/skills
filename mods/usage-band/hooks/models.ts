@@ -3,9 +3,12 @@ import type { ModelRow, SpanPair, SpanUse, WindowUse } from '../types'
 // Per-model usage across every session on the machine, read from every transcript under <config>/projects
 // (subagent transcripts included: they are most of the files and most of the other models).
 // State, in <config>/usage-band/models/:
-//   offsets  one line per transcript: path TAB bytes already read. A shrunk file starts over.
-//   ledger   one line per API message: id time model session main|sub in out cacheRead cacheWrite. The time is
-//            YYYY-MM-DDTHH:MM:SS (UTC); rows written before 0.10.0 keep the hour alone.
+//   offsets.2  one line per transcript: path TAB bytes already read. A shrunk file starts over.
+//   ledger.2   one line per API message: id time model session main|sub in out cacheRead cacheWrite cacheWrite1h (the
+//            1 hour part of cacheWrite). The time is YYYY-MM-DDTHH:MM:SS (UTC); rows written before 0.10.0 keep the hour alone.
+//            Seeded once from the 9-column ledger of 0.11.0, then every transcript still on disk is read again for the
+//            split. A file of its own, since a 0.11.0 window still open rewrites its ledger without the last column.
+//            shortcut: the old ledger and offsets stay on disk (about 20 MB); delete them once no 0.11.0 install is left.
 //   beats    one line per heartbeat: session account time (same time form). Each window appends one every minute
 //            while it works (main or subagent activity in the last 2 minutes), at each turn's start and at each turn's
 //            end. It is the only link from a ledger row to an account. The scan timer rotates it (PRUNE_LOG_SH) to
@@ -43,9 +46,12 @@ if ! mkdir "$lock" 2>/dev/null; then
 fi
 tmp="$sd/tmp.$$"
 trap 'rm -rf "$lock" "$tmp".*' EXIT HUP INT TERM
-[ -f "$sd/offsets" ] || : > "$sd/offsets"
-[ -f "$sd/ledger" ] || : > "$sd/ledger"
-find "$proj" -name '*.jsonl' -exec stat -f '%z %N' {} + 2>/dev/null | LC_ALL=C awk -v OFFS="$sd/offsets" -v BUDGET="$budget" '
+led="$sd/ledger.2" offs="$sd/offsets.2"
+if [ ! -f "$led" ]; then
+  if [ -f "$sd/ledger" ]; then cp "$sd/ledger" "$tmp.seed" && mv "$tmp.seed" "$led" || exit 1; else : > "$led"; fi
+fi
+[ -f "$offs" ] || : > "$offs"
+find "$proj" -name '*.jsonl' -exec stat -f '%z %N' {} + 2>/dev/null | LC_ALL=C awk -v OFFS="$offs" -v BUDGET="$budget" '
 BEGIN { while ((getline l < OFFS) > 0) { i = index(l, "\t"); o[substr(l, 1, i - 1)] = substr(l, i + 1) + 0 } }
 { sz = $1 + 0; p = $0; sub(/^[0-9]+ /, "", p); off = (p in o) ? o[p] : 0; if (off > sz) off = 0
   if (sz > off) { if (got >= BUDGET) { more = 1; next } print sz "\t" off "\t" p; got += sz - off } }
@@ -57,8 +63,8 @@ if [ -s "$tmp.todo" ]; then
     [ "$c" -eq 1 ] || printf '\n'
     printf '@@F\t%s\t%s\t%s\n' "$p" "$off" "$c"
     { [ "$off" -gt 0 ] && dd bs=1 skip="$off" count=0 2>/dev/null; head -c $((sz - off)); } < "$p"
-  done < "$tmp.todo" | LC_ALL=C awk -v LED="$sd/ledger" -v OFFS="$sd/offsets" -v NEW="$tmp.new" -v OFFNEW="$tmp.off" "$prog" || exit 1
-  mv "$tmp.new" "$sd/ledger" && mv "$tmp.off" "$sd/offsets"
+  done < "$tmp.todo" | LC_ALL=C awk -v LED="$led" -v OFFS="$offs" -v NEW="$tmp.new" -v OFFNEW="$tmp.off" "$prog" || exit 1
+  mv "$tmp.new" "$led" && mv "$tmp.off" "$offs"
 fi
 [ -s "$tmp.more" ] && echo more
 exit 0`
@@ -87,11 +93,11 @@ function proc(line,   pre, s, ts, id, m, u, i, o, r, w) {
   if (i + o + r + w == 0) return
   # The last line of an id wins (rule 1 above): streaming repeats a message with a growing output count.
   if (!(id in lh)) ls[id] = sess(path) SUBSEP (path ~ /\/subagents\// ? "sub" : "main")
-  lh[id] = substr(ts, 1, 19); lm[id] = m; li[id] = i; lo[id] = o; lr[id] = r; lw[id] = w
+  lh[id] = substr(ts, 1, 19); lm[id] = m; li[id] = i; lo[id] = o; lr[id] = r; lw[id] = w; lh1[id] = num(u, "ephemeral_1h_input_tokens")
 }
 function endfile() { if (have && cmpl) { proc(prev); used += length(prev) + 1 } have = 0; if (path != "") off[path] = base + used }
 BEGIN {
-  while ((getline rec < LED) > 0) { split(rec, f, " "); id = f[1]; lh[id] = f[2]; lm[id] = f[3]; ls[id] = f[4] SUBSEP f[5]; li[id] = f[6]; lo[id] = f[7]; lr[id] = f[8]; lw[id] = f[9] }
+  while ((getline rec < LED) > 0) { split(rec, f, " "); id = f[1]; lh[id] = f[2]; lm[id] = f[3]; ls[id] = f[4] SUBSEP f[5]; li[id] = f[6]; lo[id] = f[7]; lr[id] = f[8]; lw[id] = f[9]; lh1[id] = f[10] + 0 }
   close(LED)
   while ((getline rec < OFFS) > 0) { j = index(rec, "\t"); off[substr(rec, 1, j - 1)] = substr(rec, j + 1) + 0 }
   close(OFFS)
@@ -103,7 +109,7 @@ BEGIN {
 }
 END {
   endfile()
-  for (id in lh) { split(ls[id], a, SUBSEP); print id, lh[id], lm[id], a[1], a[2], li[id], lo[id], lr[id], lw[id] > NEW }
+  for (id in lh) { split(ls[id], a, SUBSEP); print id, lh[id], lm[id], a[1], a[2], li[id], lo[id], lr[id], lw[id], lh1[id] > NEW }
   for (p in off) print p "\t" off[p] > OFFNEW
   close(NEW); close(OFFNEW)
 }`
@@ -114,19 +120,19 @@ END {
 export const MODELS_QUERY_AWK = String.raw`BEGIN { cut["day"] = D; cut["week"] = W; cut["month"] = M; cut["all"] = "" }
 function add(p, src, m, s,   k, q) {
   k = p SUBSEP src SUBSEP m
-  I[k] += $6; O[k] += $7; R[k] += $8; Wr[k] += $9
+  I[k] += $6; O[k] += $7; R[k] += $8; Wr[k] += $9; H1[k] += $10
   q = k SUBSEP s
   if (!(q in S)) { S[q] = 1; C[k]++ }
 }
 {
   for (p in cut) if (p == "all" || $2 >= cut[p]) { add(p, "all", $3, $4); add(p, $5, $3, $4); add(p, "all", "*", $4); add(p, $5, "*", $4) }
 }
-END { for (k in I) { split(k, a, SUBSEP); print "S", a[1], a[2], a[3], I[k], O[k], R[k], Wr[k], C[k] } }`
+END { for (k in I) { split(k, a, SUBSEP); print "S", a[1], a[2], a[3], I[k], O[k], R[k], Wr[k], C[k], H1[k] } }`
 
 // This session's own sums per model, all time (-v SID the session id), for main transcripts alone and for everything
 // with its subagents: the parity check's input. It is not known whether the engine's cost counts subagents, so both are priced.
-export const MODELS_SESSION_AWK = String.raw`$4 == SID { k = $3; A[k] += $6; B[k] += $7; C[k] += $8; D[k] += $9; if ($5 == "main") { a[k] += $6; b[k] += $7; c[k] += $8; d[k] += $9 } }
-END { for (k in A) { print "S all all " k, A[k], B[k], C[k], D[k], 1; if (k in a) print "S all main " k, a[k], b[k], c[k], d[k], 1 } }`
+export const MODELS_SESSION_AWK = String.raw`$4 == SID { k = $3; A[k] += $6; B[k] += $7; C[k] += $8; D[k] += $9; E[k] += $10; if ($5 == "main") { a[k] += $6; b[k] += $7; c[k] += $8; d[k] += $9; e[k] += $10 } }
+END { for (k in A) { print "S all all " k, A[k], B[k], C[k], D[k], 1, E[k]; if (k in a) print "S all main " k, a[k], b[k], c[k], d[k], 1, e[k] } }`
 
 // $1 file, $2 one line. A single short write with O_APPEND (>>) lands whole, so windows sharing the file never interleave.
 export const APPEND_SH = 'mkdir -p "$(dirname "$1")" && printf \'%s\\n\' "$2" >> "$1"'
@@ -183,8 +189,8 @@ function rowTag(   tag, x, b, k, n, e, i) {
 // the model ids it counts ("" for all), key its windowKey.
 // Classes: selfT (tagged ACC), selfU (untagged). Rows of another account or another session count nowhere. Rows after
 // UPTO (the scan's start) are left out: files read after it may not be in the ledger yet.
-// Output: W kind class model in out cacheRead cacheWrite.
-export const WINDOW_AWK = TAG_AWK + String.raw`function add(k, c,   key) { key = LK[k] SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9 }
+// Output: W kind class model in out cacheRead cacheWrite cacheWrite1h.
+export const WINDOW_AWK = TAG_AWK + String.raw`function add(k, c,   key) { key = LK[k] SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9; H1[key] += $10 }
 BEGIN {
   nl = split(LIM, ls, ";")
   for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; if (k == 1 || f[2] < MIN) MIN = f[2] }
@@ -195,7 +201,7 @@ nl > 0 && $4 == SID && $2 >= MIN && $2 <= UPTO {
   if (tag != "" && tag != ACC) next
   for (k = 1; k <= nl; k++) if ($2 >= LS[k] && (LP[k] == "" || index($3, LP[k]) == 1)) add(k, tag == ACC ? "selfT" : "selfU")
 }
-END { for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key], O[key], R[key], Wr[key] } }`
+END { for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key], O[key], R[key], Wr[key], H1[key] } }`
 
 // The rise of each limit against this Mac's use, for the fit (hooks/calibrate.ts). -v ACC SLACK BEATS BEATS1 READS READS1
 // (readings and readings.1), FROM and UPTO (the 7 days the fit reads, UPTO the scan's start), KINDS: per limit kind
@@ -205,7 +211,7 @@ END { for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key
 // skipped, and the pair starts at the time its lower value was first seen (readings are logged on change).
 // A ledger row goes to the pair whose (t0, t1] holds its time. Hour-only rows predate the readings log and go nowhere.
 // Output: P kind key t0 t1 dpct per pair (with or without local use); U kind key t0 class model in out cacheRead
-// cacheWrite, class T (tagged ACC) or X (untagged). Rows of another account count nowhere.
+// cacheWrite cacheWrite1h, class T (tagged ACC) or X (untagged). Rows of another account count nowhere.
 export const SPANS_AWK = TAG_AWK + String.raw`BEGIN {
   LO = secs(FROM) - SLACK; HI = secs(UPTO) + SLACK; loadBeats()
   nk = split(KINDS, ks, ";")
@@ -250,10 +256,10 @@ length($2) >= 19 && $2 > FROM && $2 <= UPTO {
     lo = 1; hi = NP[k]; p = 0
     while (lo <= hi) { m = int((lo + hi) / 2); if (P0[k, m] < $2) { p = m; lo = m + 1 } else hi = m - 1 }
     if (p == 0 || $2 > P1[k, p]) continue
-    key = k SUBSEP p SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9
+    key = k SUBSEP p SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9; H1[key] += $10
   }
 }
-END { for (key in I) { split(key, a, SUBSEP); print "U", a[1], PK[a[1], a[2]], P0[a[1], a[2]], a[3], a[4], I[key], O[key], R[key], Wr[key] } }`
+END { for (key in I) { split(key, a, SUBSEP); print "U", a[1], PK[a[1], a[2]], P0[a[1], a[2]], a[3], a[4], I[key], O[key], R[key], Wr[key], H1[key] } }`
 
 // $1 log file (beats, readings), $2 cutoff (YYYY-MM-DDTHH:MM:SS), $3 size in bytes below which nothing is done, $4 the field
 // holding a line's time. Rotation, never a rewrite: windows append to the file by name without a lock, so the file is only
@@ -272,14 +278,16 @@ export const PRUNE_TURNS_SH = String.raw`find "$1" -maxdepth 1 -type f \( -name 
 export const LOG_PRUNE_BYTES = 1_000_000
 export const LOG_KEEP_MS = 8 * 86_400_000
 
+const tokensOf = (i?: string, o?: string, r?: string, w?: string, h?: string) => ({ input: Number(i) || 0, output: Number(o) || 0, cacheRead: Number(r) || 0, cacheWrite: Number(w) || 0, ...(Number(h) > 0 ? { cacheWrite1h: Number(h) } : {}) })
+
 const CLASSES = ['selfT', 'selfU'] as const
 // keys: each kind's window key, so a kept result is never read against a later window.
 export function parseWindows(stdout: string, keys: Record<string, string>): WindowUse[] {
   const rows: WindowUse[] = []
   for (const line of stdout.split('\n')) {
-    const [tag, kind, cls, model, i, o, r, w] = line.trim().split(' ')
+    const [tag, kind, cls, model, i, o, r, w, h] = line.trim().split(' ')
     if (tag !== 'W' || kind === undefined || model === undefined || keys[kind] === undefined || !(CLASSES as readonly string[]).includes(cls ?? '')) continue
-    rows.push({ kind, key: keys[kind]!, cls: cls as WindowUse['cls'], model, input: Number(i) || 0, output: Number(o) || 0, cacheRead: Number(r) || 0, cacheWrite: Number(w) || 0 })
+    rows.push({ kind, key: keys[kind]!, cls: cls as WindowUse['cls'], model, ...tokensOf(i, o, r, w, h) })
   }
   return rows
 }
@@ -291,8 +299,8 @@ export function parseSpans(stdout: string): { pairs: SpanPair[]; uses: SpanUse[]
   for (const line of stdout.split('\n')) {
     const f = line.trim().split(' ')
     if (f[0] === 'P' && f.length === 6 && Number(f[5]) > 0) pairs.push({ kind: f[1]!, key: f[2]!, t0: f[3]!, t1: f[4]!, dpct: Number(f[5]) })
-    else if (f[0] === 'U' && f.length === 10 && (f[4] === 'T' || f[4] === 'X'))
-      uses.push({ kind: f[1]!, key: f[2]!, t0: f[3]!, cls: f[4], model: f[5]!, input: Number(f[6]) || 0, output: Number(f[7]) || 0, cacheRead: Number(f[8]) || 0, cacheWrite: Number(f[9]) || 0 })
+    else if (f[0] === 'U' && f.length === 11 && (f[4] === 'T' || f[4] === 'X'))
+      uses.push({ kind: f[1]!, key: f[2]!, t0: f[3]!, cls: f[4], model: f[5]!, ...tokensOf(f[6], f[7], f[8], f[9], f[10]) })
   }
   return { pairs, uses }
 }
@@ -308,10 +316,10 @@ export const windowStarts = (now: number) => ({ D: hourOf(now - SPAN_MS.day), W:
 export function parseQuery(stdout: string): ModelRow[] {
   const rows: ModelRow[] = []
   for (const line of stdout.split('\n')) {
-    const [tag, period, source, model, i, o, r, w, n] = line.trim().split(' ')
+    const [tag, period, source, model, i, o, r, w, n, h] = line.trim().split(' ')
     if (tag !== 'S' || period === undefined || source === undefined || model === undefined) continue
     if (!(PERIODS as readonly string[]).includes(period) || !(SOURCES as readonly string[]).includes(source)) continue
-    rows.push({ period: period as ModelRow['period'], source: source as ModelRow['source'], model, input: Number(i) || 0, output: Number(o) || 0, cacheRead: Number(r) || 0, cacheWrite: Number(w) || 0, sessions: Number(n) || 0 })
+    rows.push({ period: period as ModelRow['period'], source: source as ModelRow['source'], model, ...tokensOf(i, o, r, w, h), sessions: Number(n) || 0 })
   }
   return rows
 }

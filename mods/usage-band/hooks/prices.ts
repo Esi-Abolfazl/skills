@@ -1,12 +1,13 @@
 import type { Tokens } from '../types'
 
 // USD per million tokens at the API's standard rates. The transcripts record no prices.
-// Source: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-11-10.
+// Source: https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-26.
 // shortcut: a hand-kept list; it goes stale with each new model or price change. A model not listed has no price
 // (the card shows its tokens and "n/a"); the parity check (stale below) warns when this session's tokens no longer
 // price to the engine's own cost. Update the list, then the date above.
-// shortcut: cache writes are priced at the 5 minute rate (the transcript splits 5 minute from 1 hour writes in
-// usage.cache_creation, which the scan does not keep); a 1 hour write costs 1.6x to 2x more.
+// cacheWrite is the 5 minute rate. A 1 hour write costs twice the input rate on every model listed.
+// shortcut: ledger rows whose transcript was gone before 0.12.0 have no 5 minute and 1 hour split, so all of their
+// cache writes are priced at the 5 minute rate.
 // shortcut: Haiku 5.5 doubles its rates for prompts over 100,000 tokens; per message sizes are not kept, so the
 // lower rate is used for all of it.
 // shortcut: no data-residency (1.1x) or batch discounts.
@@ -27,6 +28,7 @@ const PRICES: Record<string, Price> = {
   'claude-mythos-5-1': FABLE_5_1,
   'claude-fable-5': FABLE_5,
   'claude-mythos-5': FABLE_5,
+  'claude-opus-5-6': p(4, 5, 0.2, 20),
   'claude-opus-5-5': p(4, 5, 0.2, 20),
   'claude-opus-5': OPUS_OLD,
   'claude-opus-4-8': OPUS_OLD,
@@ -35,6 +37,7 @@ const PRICES: Record<string, Price> = {
   'claude-opus-4-5': OPUS_OLD,
   'claude-opus-4-1': OPUS_LEGACY,
   'claude-opus-4': OPUS_LEGACY,
+  'claude-sonnet-5-6': p(2, 2.5, 0.1, 10),
   'claude-sonnet-5-5': p(2, 2.5, 0.1, 10),
   'claude-sonnet-5': p(2, 2.5, 0.2, 10),
   'claude-sonnet-4-6': SONNET_OLD,
@@ -49,7 +52,8 @@ const priceOf = (model: string): Price | undefined => PRICES[model] ?? PRICES[mo
 
 export function costOf(model: string, t: Tokens): number | undefined {
   const r = priceOf(model)
-  return r && (t.input * r.input + t.output * r.output + t.cacheRead * r.cacheRead + t.cacheWrite * r.cacheWrite) / 1e6
+  const hour = Math.min(t.cacheWrite1h ?? 0, t.cacheWrite)
+  return r && (t.input * r.input + t.output * r.output + t.cacheRead * r.cacheRead + (t.cacheWrite - hour) * r.cacheWrite + hour * 2 * r.input) / 1e6
 }
 
 // The prices have drifted from the engine's cost: a gap over 15 % and over $0.50.

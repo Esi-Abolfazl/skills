@@ -10,6 +10,8 @@ const row = (model: string, o: Partial<ModelRow> = {}): ModelRow => ({ period: '
 describe('models card figures', () => {
   test('a model with a price is costed, one without is n/a and counted', () => {
     expect(Math.round(costOf('claude-opus-5-5', { input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6 })! * 100)).toBe(2920)
+    // A 1 hour cache write costs twice the input rate, a 5 minute one 1.25 times.
+    expect(costOf('claude-opus-5-6', { input: 0, output: 0, cacheRead: 0, cacheWrite: 1e6, cacheWrite1h: 6e5 })).toBe(6.8)
     expect(costOf('claude-haiku-4-5-20251001', { input: 1e6, output: 0, cacheRead: 0, cacheWrite: 0 })).toBe(1)
     expect(costOf('claude-unknown-9', { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 })).toBeUndefined()
     const m = buildModels([row('claude-opus-5-5', { input: 1e6 }), row('claude-unknown-9', { input: 5e6 }), row('*', { sessions: 3 })], 'week', 'all')!

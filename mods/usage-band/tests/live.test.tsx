@@ -17,9 +17,9 @@ const engine = (on: (...a: never[]) => void) => {
 describe('tests pill', () => {
   test('a Bash test run sets it, a later code edit stales it, a non-test command leaves it', async ($, on) => {
     engine(on as never)
-    let out = { isError: false, text: ' 12 pass\n 0 fail\n' }
+    let out: { isError: boolean; text: string; task?: string } = { isError: false, text: ' 12 pass\n 0 fail\n' }
     // As core answers: the tool's record, the text the model reads, isError on a failure.
-    on('tool.call', () => ({ result: { stdout: out.text, stderr: '', interrupted: false }, text: out.text, ...(out.isError ? { isError: true } : {}) }) as never)
+    on('tool.call', () => ({ result: { stdout: out.text, stderr: '', interrupted: false, backgroundTaskId: out.task }, text: out.text, ...(out.isError ? { isError: true } : {}) }) as never)
 
     const text = async () => {
       const ui = await $.ui.mount({ plugin: 'usage-band', surface: 'terminal', ...BAND } as never)
@@ -32,6 +32,11 @@ describe('tests pill', () => {
     await $.tool.call({ tool: 'Bash', command: 'ls tests' } as never)
     expect(await text()).not.toContain('tests')
 
+    out = { isError: false, text: 'Command running in background', task: 'b1' }
+    await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as never)
+    expect(await text()).not.toContain('tests')
+
+    out = { isError: false, text: ' 12 pass\n 0 fail\n' }
     await $.tool.call({ tool: 'Bash', command: 'pnpm test' } as never)
     expect(await text()).toMatch(/✓ tests[^\n]*\n[^\n]*12 passed/)
 
@@ -198,7 +203,7 @@ describe('session share, scan to screen', () => {
   const P = (kind: string, n: number) =>
     Array.from({ length: n }, (_, i) => {
       const [t0, t1] = [i, i + 1].map(j => new Date(NOW - 10 * 3_600_000 + j * 1_200_000).toISOString().slice(0, 19))
-      return `P ${kind} k ${t0} ${t1} 6\nU ${kind} k ${t0} T ${MODEL} 0 150000 0 0\n`
+      return `P ${kind} k ${t0} ${t1} 6\nU ${kind} k ${t0} T ${MODEL} 0 150000 0 0 0\n`
     }).join('')
   const SPANS = P('five_hour', 10) + P('seven_day', 10)
   const run = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], extra: string, scanExit = 0, spans = SPANS) => {

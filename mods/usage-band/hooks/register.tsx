@@ -12,7 +12,7 @@ import { VERSION } from './version'
 import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, SPANS_AWK, WINDOW_AWK, beatLine, isoSec, parseQuery, parseSpans, parseWindows, readingLine, windowStarts } from './models'
 import { calibrate } from './calibrate'
 import { costOf, stale as pricesStale } from './prices'
-import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, spanKinds, windowKey, windowLabel, windowSpec } from './view'
+import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, spanKinds, unpricedSentence, windowKey, windowLabel, windowSpec } from './view'
 
 type ClientEl = (p: { key: string; module: string; props: unknown; width: string; height?: string }) => never
 type SvgEl = (p: { source: string; width: number; height: number; alt: string }) => never
@@ -25,7 +25,10 @@ const RETRY_MS = 30_000
 const EMPTY: Stats = { transcript: '', scan: NO_SCAN, turnCosts: [] }
 // Reading it in a render subscribes that draw, so a `set` redraws the band.
 const framesAtom = atom({ plugin: 'usage-band', key: 'frames' } as const, { loaded: false, frames: {} as Frames })
-const accountId = ($: EngineInterface) => $.env.get('CLAUDE_CODE_ACCOUNT_UUID').catch(() => undefined)
+// The host's variable, else the signed-in account the engine reports (a terminal has no variable). Absent with an API key,
+// and for a moment at the start on a host's token.
+const accountId = async ($: EngineInterface): Promise<string | undefined> =>
+  (await $.env.get('CLAUDE_CODE_ACCOUNT_UUID').catch(() => undefined)) || (await $.session.identity().catch(() => undefined))?.accountId
 // The account's frame file, shared with the Claude Accounts launcher: <config>/usage-band/frames/<uuid>.json.
 const frameFile = async ($: EngineInterface, id: string) => `${await configDir($)}/usage-band/frames/${id}.json`
 const storedFrames = async ($: EngineInterface): Promise<Frames> => {
@@ -72,16 +75,18 @@ async function findTranscript($: EngineInterface): Promise<string> {
 }
 
 // The last rate limits, one small file per account (sessions of one account share it, overwritten in place, so it
-// never grows). Accounts share one config dir, so a shared file would show one account the other's limits.
-// Old shape: a bare array in limits.json. New: {at, limits, plan}; `at` lets the launcher show how fresh it is.
-const KEEP_FRESH_MS = 300_000
+// never grows). Accounts share one config dir, so with no account id nothing is read or written: a file shared by all
+// (limits.json, before 0.12.0) shows one account the other's limits.
+// Shape: {at, limits, plan}. `at` is when the reading was last confirmed: readers (Lydra) call it old after
+// POLLED_FRESH_MS (view.ts), so every poll moves it. Half a poll keeps two readings at once from writing twice.
+const POLL_MS = 60_000
+const KEEP_FRESH_MS = POLL_MS / 2
 let keptAt = 0
 // The account's plan name, kept in the same file; a failed poll never clears it.
 let plan: string | undefined
 const limitsFile = async ($: EngineInterface) => {
-  const dir = `${await configDir($)}/usage-band`
-  const id = await $.env.get('CLAUDE_CODE_ACCOUNT_UUID').catch(() => undefined)
-  return id ? `${dir}/limits/${id}.json` : `${dir}/limits.json`
+  const id = await accountId($)
+  return id ? `${await configDir($)}/usage-band/limits/${id}.json` : undefined
 }
 const isRateLimit = (l: unknown): l is RateLimit => {
   const r = l as Partial<RateLimit> | null
@@ -89,11 +94,7 @@ const isRateLimit = (l: unknown): l is RateLimit => {
 }
 async function readKeptLimits($: EngineInterface): Promise<RateLimit[] | undefined> {
   const file = await limitsFile($)
-  const cat = (path: string) => $.process.run(['cat', path]).catch(() => undefined)
-  let r = await cat(file)
-  // An account with no file of its own yet reads the old shared one (read only, never written).
-  const legacy = file.replace(/\/limits\/[^/]+\.json$/, '/limits.json')
-  if (r?.exitCode !== 0 && legacy !== file) r = await cat(legacy)
+  const r = file ? await $.process.run(['cat', file]).catch(() => undefined) : undefined
   if (r?.exitCode !== 0) return undefined
   try {
     const kept: unknown = JSON.parse(r.stdout)
@@ -107,7 +108,8 @@ async function readKeptLimits($: EngineInterface): Promise<RateLimit[] | undefin
   }
 }
 const writeKept = async ($: EngineInterface, list: unknown[], now: number) => {
-  await $.process.run(['/bin/sh', '-c', 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv "$1.tmp" "$1"', 'sh', await limitsFile($), JSON.stringify({ at: now, limits: list, ...(plan ? { plan } : {}) })])
+  const file = await limitsFile($)
+  if (file) await $.process.run(['/bin/sh', '-c', 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1.tmp" && mv "$1.tmp" "$1"', 'sh', file, JSON.stringify({ at: now, limits: list, ...(plan ? { plan } : {}) })])
   keptAt = now
 }
 // Written when the reading changed, or the file is older than KEEP_FRESH_MS.
@@ -167,7 +169,6 @@ async function pollPlan($: EngineInterface) {
 // shortcut: the endpoint is undocumented; a changed shape or a failure keeps the engine's reading, and a failure
 // is not retried for BACKOFF_MS. Replace it when the engine exposes the account's limits itself.
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
-const POLL_MS = 60_000
 const BACKOFF_MS = 300_000
 let backoffUntil = 0
 let polling = false
@@ -241,9 +242,9 @@ async function logReadings($: EngineInterface, limits: RateLimit[], now: number)
 }
 
 // Per-model usage across all sessions (hooks/models.ts). Runs from timers, never from a hook that holds a dispatch:
-// a dispatch's end cuts off work it left running. Each run reads about SCAN_BYTES and takes under a minute;
-// while files are left the next run follows at once, so a first scan is several short runs.
-const SCAN_BYTES = 1_000_000_000
+// a dispatch's end cuts off work it left running. Each run reads about SCAN_BYTES, 15 to 45 s
+// (1 GB took up to 86 s, too near the 120 s limit); while files are left the next run follows at once, so a first scan is several short runs.
+const SCAN_BYTES = 500_000_000
 const SCAN_RUNS = 40
 const SCAN_MS = 300_000
 let scanning = false
@@ -265,7 +266,7 @@ async function scanModels($: EngineInterface, parity = false) {
       if (r.exitCode !== 0 && r.exitCode !== 3) throw new Error(`models scan exited ${r.exitCode}: ${r.stderr.slice(0, 120)}`)
       const now = await $.clock.now()
       const { D, W, M } = windowStarts(now)
-      const q = await $.process.run(['awk', '-v', `D=${D}`, '-v', `W=${W}`, '-v', `M=${M}`, MODELS_QUERY_AWK, `${dir}/ledger`])
+      const q = await $.process.run(['awk', '-v', `D=${D}`, '-v', `W=${W}`, '-v', `M=${M}`, MODELS_QUERY_AWK, `${dir}/ledger.2`])
       if (q.exitCode !== 0) throw new Error(`models query exited ${q.exitCode}`)
       const more = r.exitCode === 0 && r.stdout.includes('more')
       const check = parityWanted && !more ? await sessionParity($, dir) : undefined
@@ -305,7 +306,7 @@ async function sessionWindows($: EngineInterface, dir: string, end: number) {
   const now = await $.clock.now()
   const { lim, keys } = windowSpec(liveLimits(await load($), usage, now).limits)
   if (lim === '') return none
-  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger`])
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger.2`])
   return q.exitCode === 0 ? parseWindows(q.stdout, keys) : none
 }
 // The rate per limit kind (hooks/calibrate.ts) from the last FIT_DAYS of readings, at most every CALIBRATE_MS, and at once
@@ -317,7 +318,7 @@ let lastCalibration: Calibration[] | undefined
 async function fitRates($: EngineInterface, dir: string, end: number): Promise<Calibration[] | undefined> {
   const [now, acc] = [await $.clock.now(), await accountTag($)]
   if (acc === calibrated.acc && now - calibrated.at < CALIBRATE_MS) return undefined
-  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `ACC=${acc}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `FROM=${isoSec(end - FIT_DAYS * 86_400_000)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `KINDS=${spanKinds()}`, SPANS_AWK, `${dir}/ledger`], { timeoutMs: 120_000 })
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `ACC=${acc}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `FROM=${isoSec(end - FIT_DAYS * 86_400_000)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `KINDS=${spanKinds()}`, SPANS_AWK, `${dir}/ledger.2`], { timeoutMs: 120_000 })
   // Another account's rate must not stay on screen: a failed run after a switch clears it.
   if (q.exitCode !== 0) return acc === calibrated.acc ? undefined : []
   calibrated = { at: now, acc }
@@ -328,7 +329,7 @@ async function fitRates($: EngineInterface, dir: string, end: number): Promise<C
 async function sessionParity($: EngineInterface, dir: string) {
   const engine = (await $.session.usage().catch(() => undefined))?.cost?.usd
   if (engine === undefined) return undefined
-  const q = await $.process.run(['awk', '-v', `SID=${await $.session.id()}`, MODELS_SESSION_AWK, `${dir}/ledger`])
+  const q = await $.process.run(['awk', '-v', `SID=${await $.session.id()}`, MODELS_SESSION_AWK, `${dir}/ledger.2`])
   if (q.exitCode !== 0) return undefined
   const rows = parseQuery(q.stdout)
   const price = (source: 'main' | 'all') => rows.filter(r => r.source === source).reduce((n, r) => n + (costOf(r.model, r) ?? 0), 0)
@@ -481,14 +482,15 @@ export const register: Register = (on, options) => {
     return done
   }).catch(($, e, next) => next(e))
 
-  // A test run sets the tests pill; a later code edit marks it stale.
+  // A test run sets the tests pill; a later code edit marks it stale. A run in the background has no outcome yet: its
+  // result says only that it started, so the pill keeps the last one.
   on('tool.call', async ($, e, next) => {
     await touch($)
     if (e.tool === 'Bash' && isTestCommand(e.command)) {
       const ran = await next(e)
-      if (ran.deny === undefined) {
+      const rec = ran.result as { stdout?: string; stderr?: string; backgroundTaskId?: string } | undefined
+      if (ran.deny === undefined && !e.run_in_background && rec?.backgroundTaskId === undefined) {
         // Core sets `text` (the output as the model reads it); Bash's own record is the fallback.
-        const rec = ran.result as { stdout?: string; stderr?: string } | undefined
         const tests = testOutcome(ran.isError === true, ran.text ?? `${rec?.stdout ?? ''}\n${rec?.stderr ?? ''}`)
         await update($, stats, s => ({ ...EMPTY, ...s, tests }))
       }
@@ -513,7 +515,12 @@ export const register: Register = (on, options) => {
     const usage = await $.session.usage().catch(() => undefined)
     // The polled figure is the account's; the reply's only fills in when polling is down. A fetch has no timeout, so it runs from a timer.
     $.clock.after(1, () => void pollLimits($))
-    if (usage && usage.rateLimits.length > 0 && !polledFresh(await load($), await $.clock.now())) await keepLimits($, usage.rateLimits).catch(() => undefined)
+    if (usage && usage.rateLimits.length > 0) {
+      const [s, now] = [await load($), await $.clock.now()]
+      const { limits, stale } = liveLimits(s, usage, now)
+      // Not while a newer reading of the account is kept: writing the reply's over it would date an old figure as new.
+      if (!polledFresh(s, now) && !stale.has('five_hour') && !stale.has('seven_day')) await keepLimits($, limits).catch(() => undefined)
+    }
     const usd = usage?.cost?.usd
     if (usd !== undefined) {
       await update($, stats, x => {
@@ -568,7 +575,7 @@ export const register: Register = (on, options) => {
     const table = $.ui.resolve(e)
     const { Box, Text } = table
     const opts = options ?? {}
-    const look = lookOf(await $.env.get('CLAUDE_CODE_ACCOUNT_UUID').catch(() => undefined), opts, await loadFrames($))
+    const look = lookOf(await accountId($), opts, await loadFrames($))
     // The panel is drawn larger by the host's padding and pulled out by one cell (Space is cells, not px;
     // shortcut: the desktop may ignore negative vertical margins, unverified).
     const room = (cols: number, strip: boolean) => slotPx(cols) + SLOT_UNDER - 2 * PANEL_PAD - (strip ? STRIP_PX - PANEL_PAD : 0)
@@ -779,6 +786,8 @@ export const register: Register = (on, options) => {
       </Box>
     )
     const usdText = (n: number | undefined) => (n === undefined ? 'n/a' : `$${n.toFixed(2)}`)
+    // "$303.72+": a model with no price is not in the total.
+    const totalText = m === undefined || m.usd === undefined ? '' : `${usdText(m.usd)}${m.unpriced > 0 ? '+' : ''}`
     const modelsBody: RenderChildren[] = [
       tabRow('period', PERIODS, PERIOD_LABEL, period),
       tabRow('source', SOURCES, SOURCE_LABEL, source),
@@ -788,7 +797,7 @@ export const register: Register = (on, options) => {
         : m.lines.length === 0
           ? [note('empty', 'No usage in this period.')]
           : [
-              headline('h', m.usd !== undefined ? `${usdText(m.usd)} estimate` : `${fmtTokens(m.tokens)} tokens`, `${m.sessions} ${m.sessions === 1 ? 'session' : 'sessions'}`),
+              headline('h', m.usd !== undefined ? `${totalText} estimate` : `${fmtTokens(m.tokens)} tokens`, `${m.sessions} ${m.sessions === 1 ? 'session' : 'sessions'}`),
               bar('mb', m.byCost ? 'Cost by model' : 'Tokens by model', m.lines.map((l, i) => ({ n: m.byCost ? (l.usd ?? 0) : l.tokens, color: color(i) })), m.byCost ? (m.usd ?? 0) : m.tokens),
               ...m.lines.map((l, i) => item(l.model, join(fmtTokens(l.tokens), usdText(l.usd)), pct(l.share), { dot: color(i) })),
               note('basis', [m.byCost ? 'Share of estimated cost.' : 'Share of tokens.', 'Tokens include cache reads.', 'Estimated at API prices, not what a subscription pays.']),
@@ -826,7 +835,7 @@ export const register: Register = (on, options) => {
           limits.length === 0
             ? [note('none', 'No reading yet.')]
             : [
-                ...(limits.some(l => l.stale) ? [note('stale', 'Last seen in an earlier session: no reply here yet.')] : []),
+                ...(limits.some(l => l.stale) ? [note('stale', 'Last known figures, not live ones.')] : []),
                 ...limits.flatMap(l => {
                 const sess = l.session?.pct
                 return [
@@ -842,6 +851,7 @@ export const register: Register = (on, options) => {
                     })()
                   : [bar(`b-${l.kind}`, `${windowLabel(l.kind, 'long', l.label)} ${Math.round(l.pct)}% used`, withSession([{ n: l.pct, color: meterColor(l.pct) }], sess, meterColor(l.pct)), 100, { at: l.mark })]),
                 ...(l.session ? [note(`m-${l.kind}`, shareSentence(l.session, windowLabel(l.kind, 'long', l.label)))] : []),
+                ...(l.unpriced ? [note(`u-${l.kind}`, unpricedSentence(l.unpriced), true)] : []),
                 ...(l.fullIn !== undefined ? [note(`f-${l.kind}`, `Full in ~${fmtSpan(l.fullIn)}, before the reset.`, true)] : []),
               ]}),
               ],
@@ -857,7 +867,7 @@ export const register: Register = (on, options) => {
           ...(v.avg !== undefined ? [item('Average a turn', `$${v.avg.toFixed(2)}`)] : []),
           ...(v.last !== undefined ? [item('Last turn', `$${v.last.toFixed(2)}`)] : []),
         ])}
-        {card('models', 'Models', m === undefined ? 'reading…' : join(PERIOD_LABEL[period], m.usd !== undefined ? usdText(m.usd) : `${fmtTokens(m.tokens)}`), modelsBody)}
+        {card('models', 'Models', m === undefined ? 'reading…' : join(PERIOD_LABEL[period], totalText || fmtTokens(m.tokens)), modelsBody)}
         {card(
           'turns',
           'Turns',

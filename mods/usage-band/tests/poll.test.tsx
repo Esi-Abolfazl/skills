@@ -51,7 +51,7 @@ describe('plan name', () => {
 })
 
 describe('polled limits in the view', () => {
-  test('a fresh poll beats the engine reading and is not drawn faded; an old one does not', () => {
+  test('a fresh poll beats the engine reading; an old one is drawn faded, and only while it is the newer of the two', () => {
     const NOW = Date.parse('2026-11-10T12:00:00Z')
     const kept = [{ kind: 'five_hour', percentUsed: 60, resetsAt: '2026-11-10T15:00:00Z' }]
     const usage = { startedAt: NOW, context: { tokens: 0, window: 1_000_000, percent: 0 }, rateLimits: [{ kind: 'five_hour', percentUsed: 10, resetsAt: '2026-11-10T15:00:00Z' }] } as never
@@ -59,6 +59,13 @@ describe('polled limits in the view', () => {
     const fresh = buildView({ ...s, limitsAt: NOW - 1000 }, usage, NOW).limits[0]
     expect(fresh?.pct).toBe(60)
     expect(fresh?.stale).toBeUndefined()
-    expect(buildView({ ...s, limitsAt: NOW - 400_000 }, usage, NOW).limits[0]).toMatchObject({ pct: 10 })
+    const old = { ...s, limitsAt: NOW - 400_000 }
+    expect(buildView(old, usage, NOW).limits[0]).toMatchObject({ pct: 60, stale: true })
+    const engine = (percentUsed: number, resetsAt: string) => buildView(old, { ...(usage as object), rateLimits: [{ kind: 'five_hour', percentUsed, resetsAt }] } as never, NOW).limits[0]
+    expect(engine(65, '2026-11-10T15:00:00Z')).toMatchObject({ pct: 65 })
+    expect(engine(65, '2026-11-10T15:00:00Z')?.stale).toBeUndefined()
+    expect(engine(5, '2026-11-10T17:00:00Z')?.pct).toBe(5)
+    // The engine still holds a window that has reset: its figure means nothing.
+    expect(engine(95, '2026-11-10T11:00:00Z')?.pct).toBe(60)
   })
 })

@@ -1,4 +1,5 @@
-export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
+// cacheWrite1h: the part of cacheWrite written with a 1 hour lifetime, which costs more; absent when there is none.
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h?: number }
 // log: the last turns, oldest first, ctx the context the turn's last reply was answered over;
 // sinceCompact: turns since the last compaction (all of them when there was none).
 export type TurnLog = { startAt: number; ms: number; ctx: number }

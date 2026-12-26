@@ -107,8 +107,8 @@ describe('layout choice', () => {
 
 describe('testrun', () => {
   test('test runners, summary counts and source edits', () => {
-    for (const c of ['pnpm test', 'pnpm run test:unit', 'uv run pytest -q', 'cd x && vitest run', 'claude plugin test ./m', 'go test ./...']) expect(isTestCommand(c)).toBe(true)
-    for (const c of ['ls tests', 'cat test.txt', 'git commit -m "add test"', 'pnpm build']) expect(isTestCommand(c)).toBe(false)
+    for (const c of ['pnpm test', 'pnpm run test:unit', 'uv run pytest -q', 'cd x && vitest run', 'claude plugin test ./m', 'go test ./...', 'CI=1 timeout 60 pnpm -C app test', 'pnpm exec vitest run', 'cargo --locked test', 'cargo nextest run', 'xcodebuild -scheme A test', 'node --test', '(cd a; ./gradlew test)']) expect(isTestCommand(c)).toBe(true)
+    for (const c of ['ls tests', 'cat test.txt', 'git commit -m "add test"', 'pnpm build', 'grep -rn jest src', 'pnpm add -D vitest', 'git commit -m "fix; jest config"', "git commit -F - <<'EOF'\npnpm test\nEOF", 'vitest --version']) expect(isTestCommand(c)).toBe(false)
     expect(testOutcome(false, ' 12 pass\n 0 fail\n')).toEqual({ state: 'pass', passed: 12, failed: 0 })
     expect(testOutcome(false, 'Tests: 2 failed, 10 passed')).toEqual({ state: 'fail', passed: 10, failed: 2 })
     expect(testOutcome(true, 'boom').state).toBe('fail')
