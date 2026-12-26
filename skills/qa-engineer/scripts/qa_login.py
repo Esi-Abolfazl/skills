@@ -4,11 +4,9 @@
 """Sign a QA account in and put its session cookies straight into an agent-browser session.
 
 No cookie value is printed or returned to the caller (the only file is the 0600 --jar, below): the values go from the
-sign-in response to `agent-browser cookies set ... --httpOnly` as process arguments, so the
+sign-in response to `agent-browser batch` on stdin, so no process argument holds one and the
 agent's transcript only ever sees "signed in". (agent-browser's file import, `cookies set --curl`,
-drops the HttpOnly flag, which is why this sets cookies one by one.)
-Shortcut, declared debt: the values sit in that child process's argv for its lifetime (milliseconds), readable by
-the same OS user; move to a stdin or socket import if agent-browser grows an attribute-keeping one.
+drops the HttpOnly flag, which is why this sends one `cookies set` per cookie.)
 
 The sign-in steps come from the project's recipe (JSON), so one helper fits SMS codes read from a
 dev inbox, passwords from env vars, or anything else that is plain HTTP:
@@ -154,14 +152,7 @@ def sign_in(origin: str, recipe: dict, role: str, extra: dict[str, str]) -> list
 
 
 def inject(cookies: list, origin: str, session: str, browser: str, open_first: bool) -> None:
-    def run(args: list[str]) -> None:
-        done = subprocess.run([browser, "--session", session, *args], capture_output=True, text=True)
-        if done.returncode != 0:
-            # The arguments hold cookie values, so report the exit code only.
-            raise Fail(f"agent-browser {args[0]} failed with exit {done.returncode}", 6)
-
-    if open_first:
-        run(["open", origin])
+    commands = [["open", origin]] if open_first else []
     for m in cookies:
         args = ["cookies", "set", m.key, m.value, "--url", origin, "--path", m["path"] or "/"]
         if m["httponly"]:
@@ -170,7 +161,11 @@ def inject(cookies: list, origin: str, session: str, browser: str, open_first: b
             args.append("--secure")
         if m["samesite"]:
             args += ["--sameSite", m["samesite"].capitalize()]
-        run(args)
+        commands.append(args)
+    done = subprocess.run([browser, "--session", session, "batch", "--bail"], input=json.dumps(commands), capture_output=True, text=True)
+    if done.returncode != 0:
+        # The output can echo a cookie value, so report the exit code only.
+        raise Fail(f"agent-browser batch failed with exit {done.returncode}", 6)
 
 
 def write_jar(cookies: list, origin: str, path: str) -> None:
@@ -178,6 +173,7 @@ def write_jar(cookies: list, origin: str, path: str) -> None:
     host = urlsplit(origin).hostname or ""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
+        os.fchmod(f.fileno(), 0o600)  # an existing file keeps its old mode otherwise
         f.write("# Netscape HTTP Cookie File\n")
         for m in cookies:
             prefix = "#HttpOnly_" if m["httponly"] else ""
@@ -279,15 +275,16 @@ def main(argv: list[str]) -> int:
         used = h.wait()
         if not used:
             print("qa_login: handover expired unused", file=sys.stderr)
+            return 7
         if not (a.session or a.jar):
-            return 0 if used else 7
+            return 0
     where = ", ".join(x for x in (a.session and f"agent-browser session {a.session}", a.jar and f"jar {a.jar}") if x)
     print(f"signed in {a.role} into {where} ({len(cookies)} cookies, values not shown)")
     return 0
 
 
 def selftest() -> int:
-    """A fake origin with an SMS-code sign-in, and a fake agent-browser that records its argv."""
+    """A fake origin with an SMS-code sign-in, and a fake agent-browser that records its argv and stdin."""
     import tempfile
 
     class Origin(BaseHTTPRequestHandler):
@@ -355,12 +352,12 @@ def selftest() -> int:
         log = os.path.join(d, "argv.jsonl")
         fake = os.path.join(d, "fake-agent-browser")
         with open(fake, "w") as f:
-            f.write(f"#!{sys.executable}\nimport json,sys\nopen({log!r},'a').write(json.dumps(sys.argv[1:])+'\\n')\n")
+            f.write(f"#!{sys.executable}\nimport json,sys\nopen({log!r},'a').write(json.dumps([sys.argv[1:],json.load(sys.stdin)])+'\\n')\n")
         os.chmod(fake, 0o700)
         inject(cookies, origin, "qa-a", fake, True)
-        calls = [json.loads(line) for line in open(log)]
-    checks.append(("opens the origin, then sets the cookie", calls[0][2:] == ["open", origin] and calls[1][2:5] == ["cookies", "set", "sess"]))
-    checks.append(("passes HttpOnly and SameSite to agent-browser", "--httpOnly" in calls[1] and calls[1][calls[1].index("--sameSite") + 1] == "Strict"))
+        (_, sent), = [json.loads(line) for line in open(log)]
+    checks.append(("opens the origin, then sets the cookie", sent[0] == ["open", origin] and sent[1][:3] == ["cookies", "set", "sess"]))
+    checks.append(("passes HttpOnly and SameSite to agent-browser", "--httpOnly" in sent[1] and sent[1][sent[1].index("--sameSite") + 1] == "Strict"))
 
     try:
         sign_in(origin, recipe, "env", {})

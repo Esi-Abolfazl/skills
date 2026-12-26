@@ -29,4 +29,4 @@ API spec: `openapi.json`. Required request headers: `X-Requested-With: ticketdes
 ## Findings go to
 One handoff per finding at `.claude/handoffs/YYYY-MM-DD-<slug>.md`.
 Evidence folder: `tmp/qa-<date>/`.
-Secret check: `grep -rliE '(cookie|authorization):[[:space:]]*[^<[:space:]]|bearer [A-Za-z0-9._-]{12,}' tmp/qa-<date> .claude/handoffs` must print nothing.
+Secret check: `grep -rliE '(cookie|authorization)"?:[[:space:]]*"?[^"<[:space:]]|"name":[[:space:]]*"(set-)?(cookie|authorization)",[[:space:]]*"value":[[:space:]]*"[^"<]|bearer [A-Za-z0-9._-]{12,}|[[:space:]](TRUE|FALSE)[[:space:]]+/[^[:space:]]*[[:space:]]+(TRUE|FALSE)[[:space:]]+[0-9]+[[:space:]]' tmp/qa-<date> .claude/handoffs` must print nothing.

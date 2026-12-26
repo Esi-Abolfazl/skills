@@ -13,6 +13,7 @@
         "Does not assume a default port for the web origin",
         "Signs in through the qa_login helper, not by printing or typing cookies",
         "Reproduces a candidate from a fresh load before recording it",
+        "Writes each finding to `run.md` before the next journey, and files them when the walk ends",
         "Makes no code change"
       ]
     },

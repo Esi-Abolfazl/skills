@@ -1,50 +1,96 @@
 ---
 name: qa-engineer
-description: Use when asked to QA, bug-hunt, test, click through or probe a running app whose code is checked out here ("QA the sign-up flow", "find bugs in the running app", "probe the API", "check tenant isolation", "act as QA"), and the findings should be reproduced, traced to file:line and filed. Not for a site with no local code (dogfood), for writing automated tests, for contract drift a build's own codegen check already catches, or for fixing a bug already known.
-argument-hint: "[optional journey, surface or endpoint group to focus on] [dry-run]"
+description: Use when asked to QA, bug-hunt, test, click through or probe a running app whose code is checked out here, on the web, an API, a phone or emulator, or the desktop ("QA the sign-up flow", "find bugs in the running app", "test it on the emulator", "probe the API", "check tenant isolation", "check these acceptance lines hold", "act as QA"), and the findings should be reproduced, traced to file:line and filed. Not for a site with no local code (dogfood), for writing automated tests, for contract drift a build's own codegen check already catches, or for fixing a bug already known.
+argument-hint: "[optional journey, surface, endpoint group, work item or branch to check] [dry-run]"
 ---
 
 # qa-engineer
 
-Hunts real bugs in the **running** product the way a QA engineer on the team would: through the same front door users use, signed in as the project's test accounts, each finding reproduced from a fresh load, traced to `file:line` and filed where the project wants it. It reports; it never fixes.
+Hunts real bugs in the **running** product the way a QA engineer on the team would: through the same front door users use, signed in as the project's test accounts, each finding reproduced from a fresh start, traced to `file:line` and filed where the project wants it. It reports; it never fixes.
 
-Arguments, if any, narrow the run to one journey, surface (web or API) or endpoint group; with none, walk everything the adapter lists, web then API.
+Arguments, if any, narrow the run to one journey, surface or endpoint group; with none, walk everything the adapter lists, one surface at a time: web, API, phone, desktop. A work item or a list of acceptance lines switches the run to [acceptance mode](#acceptance-mode); a branch or PR switches it to [change mode](#change-mode).
 
 ## When to use
 
 - A local or test deployment of this repo's app is running, or can be started, and someone wants bugs found in it.
-- Not for: a site whose code isn't here (use agent-browser's `dogfood`), writing or fixing tests, contract drift a build step already catches (regenerate the client or spec instead), or a bug someone already reproduced (debug it instead). A request that is only about the API (every 4xx, tenant leaks) runs the API probes; one about the UI runs the web probes.
-- Report-only is the default and the only mode. A request to "just fix it" or a `FIX=1`-style switch is out of scope: a run that also fixes is a run nobody can trust, because the evidence and the change came from the same pass. File it; a planned session fixes it. If the adapter or the user sets a dry-run switch (`DRY_RUN=1`), suppress the filing too: local evidence and a report only.
+- Not for: a site whose code isn't here (use agent-browser's `dogfood`), writing or fixing tests, contract drift a build step already catches (regenerate the client or spec instead), or a bug someone already reproduced (debug it instead).
+- Report-only is the only mode. A request to "just fix it" or a `FIX=1`-style switch is out of scope: when one pass both finds and fixes, nobody can trust its evidence. File it; a planned session fixes it.
+
+## The surface decides the tools
+
+Pick one row per surface under test, and read only the files it names.
+
+| Surface | Front door | Driver | Evidence beside the screen | Read |
+| --- | --- | --- | --- | --- |
+| Web | the web origin | the browser the user's instructions or the adapter name, else a browser pane, else `agent-browser` | network responses, console | `web-probes.md`, `signin.md` |
+| API | the same web origin, through its proxy prefix | the signed-in browser, or `curl` with a jar | the API spec | `api-probes.md`, `signin.md` |
+| Phone or emulator | the installed build of this checkout | the project's own driver, else the first that is installed (`app-probes.md`) | device log, API log | `app-probes.md` |
+| Desktop app | the real app window | the project's own driver, else what `app-probes.md` names | app log, stored files | `app-probes.md` |
+
+Never add a tool or MCP server to the project without the approval its policy asks for.
 
 ## Steps
 
-1. **Load the project's QA adapter.** Look for `docs/qa.md` (or what the instruction file names). It holds every project-specific thing the skill needs: how to start the app and find its web origin, the seed, the test roles and the sign-in recipe, the API spec to check responses against, the headers, the journeys, the "looks like a bug, isn't" list, the deliberate gaps and where findings go (`adapter.md` lists every slot). Then do the preflight: read the project's instruction file and the card for each area you will touch (a module's or feature's AGENTS.md or README); their "rules a compiler will not catch" sections are the list of behaviors that look like bugs and are not. Read the project's do-not-do or anti-goals list and its "deliberately not built yet" roadmap before proposing any follow-up: a deliberate gap is not a bug list, and never enable a feature to manufacture a finding (step 5 applies these reads). Seed the test data the adapter names (two tenants with one admin each are what make isolation journeys possible, plus a platform staff account when the product has staff-only areas; know whether re-running the seed is safe). No adapter: draft one from the repo with `adapter.md`, show it, and wait for an OK before hunting.
+1. **Load the project's QA adapter**, `docs/qa.md` or what the instruction file names. It holds every project-specific fact: how to start the app, the seed, the test roles, the API spec, the journeys, the "isn't a bug" list and where findings go (`adapter.md` lists every slot).
 
-2. **Write the run header** before the first action, as the first block of the run's report (and the top of the evidence folder's README when one exists), every field present and unresolved ones marked as such: branch, HEAD, the preflight sources read (the instruction file, each area card, the anti-goals and roadmap, the adapter's "isn't a bug" list) and each expected one that was missing, dirty files, the resolved web origin (step 3), browser, which role or tenant you act as, seed state. A finding without it can't be rerun. An argument narrows the run to one journey, surface or endpoint group; otherwise run the adapter's journeys in its order, because each leaves state the next one uses. The argument `dry-run` files nothing (step 9): local evidence and a report only, useful for a first run on a new adapter.
+   Then do the preflight. Read the instruction file, and the card of each area you will touch (a module's or feature's AGENTS.md or README). Their "rules a compiler will not catch" sections list what looks like a bug and is not. Read the anti-goals list and the "deliberately not built yet" roadmap: a deliberate gap is not a bug, and never enable a feature to manufacture a finding. Seed the test data the adapter names; two tenants with one admin each make isolation journeys possible.
 
-3. **Go through the web origin only.** Start the stack the adapter's way and read the origin from its output: a launcher that picks random ports (an isolated or per-session run) means never assuming `3000` or any default, since another agent session probably holds it. A launcher that is missing or prints no origin is a stop: report the origin as unresolved and do not probe default ports, even as a connectivity check. This is the origin the run header records. The browser and every probe talk to the origin users hit; API calls go through its proxy prefix (often `/api/*`). Never look up or call the API's own port, even when asked ("it's faster"): that skips the proxy, the cookie attributes and forwarded headers, which is where proxy, cookie and forwarded-header bugs hide, and a probe there reports green on a path no user takes. When a browser pane or preview tool is available, prefer it for the web (a real tab, and a page read beats a screenshot for text); otherwise drive `agent-browser`. Do not add a new tool or MCP server to the project without the approval its policy asks for.
+   **No adapter:** draft one from the repo with `adapter.md` before the seed and the rest of the preflight. Write it to `docs/qa.md`, uncommitted, and name the file in the report.
+   - Someone is there to answer: show it, and wait for an OK before hunting.
+   - Nobody is there (a schedule, a queue, "while I sleep"): hunt on the draft, against a local or dev build only, never a shared or production one. Mark the adapter "draft, unconfirmed" in the run header and in the report. If the draft cannot settle that the target is a dev build, or that no real message goes out, stop and report that.
 
-4. **Sign in with the helper**, one session per role (agent-browser `--session`, or `--handover` for the browser pane):
-   `uv run <this skill>/scripts/qa_login.py --origin <origin> --recipe <adapter's recipe> --role <role> --session qa-<role>`
-   It loads the cookies with their HttpOnly flag and prints no value. For a `curl` Acceptance add `--jar <evidence folder>/<role>.jar`: a 0600 Netscape cookie file, path printed, never a value; delete it at cleanup. Never `cat`, echo, paste or grep the jar or any cookie value into a tool call; use it only as `curl -b <file>`. **Which way to hand the session over:** `--session` when `agent-browser` drives the page (cookies keep HttpOnly); `--jar` for a `curl` Acceptance or API probe; `--handover` when the page is driven by something agent-browser cannot reach, such as the browser pane or a preview tool. `--session`, `--jar` and `--handover` can be combined. `--handover` needs a loopback origin (exit 2 otherwise) and prints one loopback URL, valid 60 s, on the origin's own hostname. Start it in the background (`run_in_background`), read the URL from its output, then navigate the pane to the URL within 60 s: it sets the session as HttpOnly cookies and redirects to the origin, so no script or transcript ever holds a cookie value. A second fetch answers 410, a wrong token a bare 404, and after 60 s nothing listens (exit 7, handover expired unused: rerun it), so a URL left in a log is worth nothing. Never fetch the URL by script, print cookies, or return them to the transcript. The helper is for getting a session for every other journey. To walk the sign-in and sign-up screens themselves (when they are under test), use the UI with the code from the adapter's dev menu or inbox (its "Dev sign-in code" line says where). Never run `cookies get`, read `document.cookie` or storage into the transcript, show `network request <id>` without cutting its Cookie and Authorization headers, or type a password the adapter doesn't route through an env var. Use only the adapter's test accounts and number or email ranges; a real-looking number can reach a real person. No real SMS or email goes out: the code comes from the dev inbox or dev route the adapter names, which exists only beside a mocked sender; if that read answers 401 or 404 the sender is real, so stop and say so rather than going around it. If a 429 on the send step sets no pending-sign-in cookie, the verify step has nothing to continue from: use another fixture account.
+2. **Write the run header** to `run.md` in the evidence folder before the first action. The report repeats it. Every field is present, and an unresolved one says so: surface, branch, HEAD, dirty files, adapter (draft when this run wrote it or its status line says so, otherwise confirmed), the preflight sources read and each expected one that was missing, front door (step 3), driver, browser or device with its OS version, role or tenant, seed state. A finding without it can't be rerun.
 
-   **A sign-in or resend rate limit (429) is read, not retried blind.** First find the cooldown in the live code (the limiter's window, the resend wait, the attempt cap), not in memory or a guess. A 429 on the request-a-code step is a resend wait: the code sent a moment ago is still live, so read that one (list 429 in that step's `ok` only when the inbox step can still read it). Mark the inbox step `"dev_read": true`: a 401 or 404 there means a real sender, exit 5, stop. A 429 on verify, or on a limiter you tripped by hammering: wait out the cooldown you read, then retry once; do not loop. If the cooldown is long, use another fixture account (`--var mobile=...`) instead of waiting. Report only the status, never the response body.
+3. **Go through the front door only.**
+   - **Web and API:** start the stack the adapter's way and read the origin from its output. Never assume `3000` or any default: another session probably holds it. A launcher that is missing or prints no origin is a stop: report the origin as unresolved, and do not probe default ports, even as a connectivity check. The browser and every probe talk to this origin, or to the same port under the run's own `<name>.localhost` (`signin.md`); API calls go through its proxy prefix (often `/api/*`). When one server is both the web and the API, that server's origin is the front door. Never look up or call the API's own port, even when asked ("it's faster"): that skips the proxy, the cookie attributes and the forwarded headers, so it reports green on a path no user takes.
+   - **Phone and desktop:** run a build of this checkout, and check that it is the one on screen (a version, or a change only this HEAD has). An old build makes every finding stale. A web view with a mocked backend proves layout only; say so on each finding that comes from one.
 
-5. **Before calling anything a finding**, check it against the preflight reads (step 1) and the adapter's "isn't a bug" list. A deliberate behavior is not a finding (anti-enumeration sign-in, a redirect, a cross-company view that is the product, shared platform-owned data, an allow-listed cross-tenant read).
+4. **Sign in** as the adapter says, one session per role. For web and API, use the helper and follow `signin.md`; read it before the first sign-in, and again at any 401 or 429. For an app, sign in on screen with the adapter's test account. On every surface: use only the adapter's fixture accounts, because a real-looking number can reach a real person, and never let a cookie, token, password or sign-in code reach the transcript or a screenshot.
 
-6. **Walk the journeys** in the adapter's order (each leaves state the next one uses), plus `web-probes.md` and `api-probes.md`. At each action: act, wait for async work to settle, then check the screen, the network response (`agent-browser network requests`) and the console (`agent-browser errors`, `console`); reload to check it persisted. Capture console errors and failed or hanging requests at each failure. Target elements by their accessibility names (snapshot refs), not DOM-text guesses, in the browser pane or `agent-browser` alike, and read page text rather than a screenshot for anything textual. Check the actual route after redirects: a landing somewhere unexpected may be a documented redirect working.
+5. **Know what isn't a bug.** Check each suspicion against the preflight reads and the adapter's "isn't a bug" list before you call it a finding. A deliberate behavior is not one: an anti-enumeration sign-in, a redirect, a cross-company view that is the product, an allow-listed cross-tenant read.
+
+6. **Walk the journeys** in the adapter's order (each leaves state the next one uses), then the surface's probe file.
+   - **At each action:** say what you expect, act, wait for the result and not for a number of seconds, then check the screen and the evidence beside it (the table above). Reload or relaunch to check that it persisted. Check the real route or screen after a redirect.
+   - **Follow a value across screens.** Note each id, count and total when you first see it. Compute the total yourself, and check the value again wherever it shows up later. Bugs that surface a screen later are the ones agents miss most.
+   - **Log every surprise before you go around it.** A click that did nothing, a retry that worked, a number that moved: write one line in the evidence folder's `run.md`, before you take a screenshot of it, then go on. Agents finish the journey and forget the bug, or blame their own click. Each line ends as a finding, a question, or a dismissal that names its source (step 5). "Probably intended" is not a source.
+   - **Read, do not look, where code can read.** Values, counts, statuses, URLs and enabled states come from the page tree or the response, and a screenshot is only for what is visual. Target elements by accessibility name or test id, never by coordinates.
+   - Keep one line per journey as you go: covered, partial (what is missing) or not reached (why).
 
 7. **Prove it before recording it.** For each suspected bug:
-   - Reproduce it from a fresh load. A stale dev build, a dev overlay, a hot-reload warning, a driver timing artifact or a service still starting is not a bug.
-   - Capture evidence: a screenshot path, the request and response with secrets removed, the console line. Screenshots may be resized: keep their real dimensions and never infer device coordinates from an assumed pixel ratio.
-   - Compare the screen with the response, and name which failure it is: no data, not found, forbidden, unauthenticated, malformed input or server failure. They are six different findings with six different fixes. A wrong value on screen with the right one in the response is a rendering bug; the reverse is an API bug.
-   - Trace it to `file:line` (producer, serializer, consumer; the line copied from `grep -n` output, never counted), read the governing decision record, and say what the correct behavior is and why, and the rule it breaks, or write "cause unverified". "Make the surfaces consistent" is not a fix specification.
-   - Blast radius: search every caller of a shared helper, enumerate the affected routes, find a working control and explain why it works. Two similar symptoms need independent evidence before you claim one cause.
-   - Dedupe: the project's issues, handoffs (open and done), board items (including the done folder) and briefs, and `git log -S '<distinctive term>'`. Fixed on the default branch already means a stale build or deployment lag, not a finding. Record the dedupe outcome either way.
+   - Reproduce it from a fresh load or launch. A stale build, a dev overlay, a hot-reload warning or a service still starting is not a bug.
+   - **Rule out the driver.** Before you report that something cannot be tapped, scrolled, typed in or opened, make the same gesture work on a control you know is good, then try the suspect again by its accessibility name. A gesture that lands on nothing looks exactly like a dead control.
+   - Capture evidence: a screenshot path, the request and response with secrets removed, the console or log line. **Open each screenshot and look at it.** It must show the claimed state, and not a sign-in wall, a blank page or images still loading.
+   - Compare the screen with the response, and name the failure: no data, not found, forbidden, unauthenticated, malformed input or server failure. They are six findings with six fixes. Wrong on screen and right in the response is a rendering bug; the reverse is an API bug.
+   - Name the expectation it breaks: a spec or decision record, a claim the product makes, its own behavior elsewhere, or a platform rule. "I expected otherwise" with none of these is a question, not a finding.
+   - Trace it to `file:line`, copied from `grep -n` output and never counted, or write "cause unverified". Read the decision record that governs it, then say what the correct behavior is and why. "Make the surfaces consistent" is not a fix target.
+   - Blast radius: search every caller of a shared helper, list the affected routes or screens, find a working control and explain why it works. Two similar symptoms need separate evidence before you claim one cause.
+   - Dedupe: the project's issues, handoffs, board items (open and done), and `git log -S '<distinctive term>'`. Already fixed on the default branch means a stale build, not a finding.
 
-8. **Record each finding** in the shape of `finding.md` (title, severity, environment, repro, expected and actual, evidence, root cause, fix target, blast radius, adjacent states, dedupe, unverified, estimate). Evidence goes in the adapter's ignored folder, dated; verify every cited artifact exists before referencing it. Nothing in a finding, report or screenshot may hold a cookie, an `Authorization` header, a password or a real company's data.
+   - **A second pair of eyes for blockers and majors,** when you can start a fresh agent. Give it the repro steps, the expected behavior and how to start the app, and not your cause or evidence. It replays them and answers reproduced, not reproduced or could not run. It can lower a finding and never adds one. Not reproduced means you find out why before you file; could not run changes nothing. With no fresh agent, replay the steps from your short record word for word, and say in the report that nobody independent checked them.
 
-9. **File and finish.** Send each finding to the adapter's sink; with none named, `finding.md` says how (a handoff per finding in a git repo, else a dated report). Never edit code, never write a board or backlog, never "just fix it". With `dry-run` or the adapter's dry-run switch (`DRY_RUN=1`), file nothing and report filing status as "dry run". Then clean up as `finding.md` describes (delete any `--jar` file), run the adapter's secret check, and end with: findings by severity, the preflight and "isn't a bug" sources read and which expected ones were missing (a missing source widens the risk of a false finding), journeys covered and skipped, dedupe and filing status, cleanup status stated precisely (including anything left behind), the scan result, and an explicit statement that no fix was implemented and nothing was shipped.
+8. **Record now, file after the walk.** Before step 7's replay, write a short record in `run.md`: a title, the numbered steps, expected and actual, and the screenshot path. Never start the next journey while a finding or its journey line is not in `run.md`: a run can die at any moment (a dropped connection, a usage limit), and screenshots with no record are lost work. When the walk ends, file each proven finding in the shape of `finding.md` to the adapter's sink, the worst one first. With `dry-run` or the adapter's dry-run switch (`DRY_RUN=1`), write the record in the evidence folder and file nothing.
+
+9. **Finish.** Clean up as `finding.md` describes, run the adapter's secret check, then report as `finding.md`'s "The report" lists.
+
+## Acceptance mode
+
+The argument is a work item, or a list of lines that must hold ("check that these hold").
+
+- One row per line: PASS, FAIL or NOT CHECKED, the evidence (a screenshot, or the saved response when there is no screen), and the value seen. **A line starts as NOT CHECKED, and that never counts as a pass.** Say what blocked it.
+- PASS needs the exact value or refusal the line states, seen by you, and never "the page rendered". For new behavior, it is a value that only this change produces ("the total shows 12,000 after the edit").
+- FAIL needs an observed value that breaks the line. Each FAIL goes through steps 7 and 8.
+- A line about a bug fix needs the bug seen on the build from before the fix (`git worktree add --detach <temporary folder> <base>`, removed at cleanup). Without that, its verdict is NOT CHECKED with "old behavior not reproduced".
+- A server error or stack trace in the log while you do what the line says fails that line, whatever the screen shows. An error from a probe beside the line is a finding of its own.
+- Then check the states around each line that the product has: empty, denied, after a reload, another locale.
+- Whoever built the change does not grade it. If this session wrote the code, give the walk to a fresh agent with the lines, how to start the app and this skill, and not the diff or your own report.
+
+## Change mode
+
+The argument is a branch, a PR or a commit range ("QA this branch"). Read the diff, list what a user can see or do through each changed file and its callers, and walk those journeys plus one neighbour of each. From the probe files, run only the probes that fit what changed. Where something looks off, run the same steps on the build from before the change (the worktree in acceptance mode). A difference that the change's own description explains is not a finding. The same behavior on both builds is an old bug: file it, and say so.
+
+The report opens with the answer the user needs: safe to merge or not, and the findings this change caused. Old bugs come after, in a list of their own.
+
+## Writing
 
 **Write it STE-style.** Questions, proposals, findings, steps and handoffs this skill writes follow the checkable subset of ASD-STE100 (Simplified Technical English): one topic per sentence, at most 20 words per sentence in instructions and 25 in descriptions, active voice, present tense, plain words with one meaning, no private shorthand. A question offers concrete options to pick from. Pages, persuasive text and text in the user's voice are out of scope.
 
@@ -52,12 +98,12 @@ Arguments, if any, narrow the run to one journey, surface (web or API) or endpoi
 
 | Mistake | Fix |
 |---|---|
-| Stuck at sign-in, hunting for the API port or asking the user for one | The adapter's recipe signs in through the origin's proxy; without an adapter, draft one (step 1). |
-| Signing in with a made-up real-looking number or email | Only the adapter's fixture range. |
-| "Maybe a toast I didn't capture" as a finding | Capture network and console, reproduce from a fresh load, or drop it. |
-| Calling a deliberate behavior a bug (anti-enumeration, a redirect) | Step 5 before step 6. |
-| Hammering sign-in through a 429, or guessing the wait | Read the cooldown in the live code, wait it out or use another fixture account (step 4). |
-| Enabling a feature or flag to manufacture a finding | Respect the deliberate gaps; never. |
+| Stuck at sign-in, hunting for the API port or asking the user for one | The adapter's recipe signs in through the origin's proxy (`signin.md`). |
+| Hammering sign-in through a 429, or guessing the wait | Read the cooldown in the live code (`signin.md`). |
+| Signed out minutes after signing in, with another session running | Shared `localhost` cookies: walk on your own `<name>.localhost` (`signin.md`). |
+| "Maybe a toast I didn't capture" as a finding | Capture the evidence, reproduce from a fresh start, or drop it. |
+| "The screen does not scroll", from a swipe that started on a text field | Step 7, rule out the driver. |
 | Calling a documented cross-tenant read a leak | Read the module's notes and the allow-list first (`api-probes.md`). |
-| Fixing the bug found | File it; a fix is separate, planned work. |
-| Leaving sessions or test data behind | Step 9's cleanup, every run. |
+| Keeping findings only in screenshots or in your head | Step 8: write each one in `run.md` at once, and file it when the walk ends. |
+| Reporting a journey as covered after its first screen | Say partial, and what is missing. |
+| Leaving sessions, test data or device settings behind | `finding.md`, Cleanup, every run. |
