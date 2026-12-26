@@ -3,6 +3,7 @@
 What this repo has learned: the owner's answers, rules they set, and mistakes not to repeat. Read it at the start of any work in this repo and before asking the owner anything. When an answer, a correction or a repeated problem comes up, add one file here (Claude memory format) and a line below.
 
 ## Owner's answers
+- [AFK rules](afk-owner-rules.md) · never stop on a question, log decisions so they can be switched, use QA more
 
 ## Rules and choices
 - [No unasked mod changes](no-unasked-mod-changes.md) · change a mod only when asked for that mod

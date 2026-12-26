@@ -1,0 +1,91 @@
+[
+ {
+  "id": "A-104",
+  "customer": "Mina Holt",
+  "email": "mina@example.invalid",
+  "placed": "2026-12-19",
+  "status": "open",
+  "lines": [
+   {
+    "qty": 2,
+    "cents": 1250
+   },
+   {
+    "qty": 1,
+    "cents": 399
+   }
+  ]
+ },
+ {
+  "id": "A-101",
+  "customer": "Jonas Peters",
+  "email": "jonas@example.invalid",
+  "placed": "2026-12-02",
+  "status": "late",
+  "lines": [
+   {
+    "qty": 1,
+    "cents": 8900
+   }
+  ]
+ },
+ {
+  "id": "A-103",
+  "customer": "Sara Lind",
+  "email": "sara@example.invalid",
+  "placed": "2026-12-15",
+  "status": "cancelled",
+  "lines": [
+   {
+    "qty": 3,
+    "cents": 700
+   }
+  ]
+ },
+ {
+  "id": "A-102",
+  "customer": "Omar Aziz",
+  "email": "omar@example.invalid",
+  "placed": "2026-12-09",
+  "status": "late",
+  "lines": [
+   {
+    "cents": 2400
+   }
+  ]
+ },
+ {
+  "id": "A-020",
+  "customer": "Lea Brandt",
+  "email": "lea@example.invalid",
+  "placed": "2024-11-03",
+  "status": "open",
+  "lines": [
+   {
+    "qty": 1,
+    "cents": 5600
+   }
+  ]
+ },
+ {
+  "id": "A-011",
+  "customer": "Tom Vos",
+  "email": "tom@example.invalid",
+  "placed": "2024-06-21",
+  "status": "shipped",
+  "lines": [
+   {
+    "qty": 4,
+    "cents": 450
+   }
+  ]
+ },
+ {
+  "id": "A-105",
+  "customer": "Ida Krause",
+  "email": "ida@example.invalid",
+  "placed": "2026-12-22",
+  "status": "open",
+  "lines": []
+ }
+]
