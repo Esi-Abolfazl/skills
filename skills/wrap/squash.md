@@ -5,7 +5,7 @@ Trigger: local per-task commits that don't match the default branch's pattern (r
 Pre-checks (refs from step 2):
 - Detached HEAD (`git symbolic-ref -q HEAD` fails) → stop.
 - `$REMOTE` set but not an ancestor of HEAD → stop; sync first.
-- `git rev-list --merges $BASE..HEAD` non-empty → stop; a soft reset flattens merges silently.
+- `git rev-list --merges $SCOPE..HEAD` non-empty → stop; a soft reset flattens merges silently.
 - `pr` → its pre-check (step 8b) runs first, before any commit.
 - `--f` on `$DEF` → stop; `$BASE` is HEAD there, and the default branch's published history is not `--f`'s to rewrite. Report that plain `s` regroups its unpushed commits.
 

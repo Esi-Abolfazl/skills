@@ -33,7 +33,7 @@ Pick the arguments from the user's words: "commit" is `c`, "push" is `--p`, "squ
 
 ## 1. Sweep
 
-Read `git status` and the whole diff, untracked files included. Delete scratch files, debug output, commented-out code and stubs, or turn them into real work. Stop every process, container or simulator this session started. Leave the user's own running, and name them in the report.
+Read `git status` and the whole diff, untracked files included. Delete the scratch files, debug output, commented-out code and stubs this session made, or turn them into real work. Stop every process, container or simulator this session started. Leave the user's own running, and name them in the report.
 
 ## 2. Review
 
@@ -43,7 +43,7 @@ Refs (step 7 reuses them):
 - `REMOTE=$(git rev-parse @{u} 2>/dev/null)`, else the same-name `refs/remotes/$R/<branch>` when it exists, a push without `-u` is still a push.
 - `BASE=$(git merge-base HEAD $DEF $R/$DEF)`, naming only those of the two that exist: the newest commit HEAD shares with either copy of the default branch, so a local `$DEF` behind or ahead of its remote never brings default-branch commits into range. On `$DEF` itself it is HEAD.
 - `SCOPE`: `--f` → `$BASE` (off `$DEF` only; step 7 refuses it there). Otherwise the parent of the oldest commit no remote has: `U=$(git rev-list HEAD --not --remotes $DEF | tail -1)` (`$DEF` only off it and when it exists locally), `SCOPE=$U^`, a plain run never reaches a pushed commit, upstream or not, nor, off `$DEF`, a local default-branch commit. `U` empty, or a root commit (no remote has any of it) → HEAD's sha; in the root case step 7 skips, as nothing marks where the unpushed work begins.
-- `TREE=$(GIT_INDEX_FILE=$(mktemp -u) sh -c 'git read-tree HEAD && git add -A && git write-tree; rm -f "$GIT_INDEX_FILE"')`, a tree object of the working tree, untracked included, ignored excluded; the real index and tree stay untouched. It is exactly what wrap will commit, so it is what gets reviewed.
+- `TREE=$(GIT_INDEX_FILE=$(mktemp -u) sh -c 'git read-tree HEAD && git add -A && git write-tree; rm -f "$GIT_INDEX_FILE"')`, a tree object of the working tree, untracked included, ignored excluded; the real index and tree stay untouched.
 
 `git diff --quiet $SCOPE $TREE` succeeds: nothing to review, go to step 3. This session already reviewed this exact `$SCOPE` and `$TREE`: reuse the verdict.
 
@@ -77,8 +77,8 @@ Step 7 runs with `s` or `m`, or when unpushed commits do not match the style of 
 
 - Message: `type(scope): subject`, at most 72 characters, in the style of the recent `git log`. The body says in a few lines what changed and why. Details belong in the docs. A format that a commit hook enforces wins.
 - One concern per commit. Generated code goes with its source.
-- Stage by name exactly the files this session edited: `git add <paths>`, then `git commit -m`. Never `git add -A` or `--no-verify`. Never pass paths to `git commit`: that ships hunks held out of the index.
-- For a changed file you did not touch, read `git diff --stat` and `git diff --cached --stat`, or ask, before you stage it.
+- Stage by name: `git add <paths>`, then `git commit -m`. Stage the files this session edited. When the user asks for everything or for the working tree, or a standing rule includes leftovers, stage every changed file. Never `git add -A` or `--no-verify`. Never pass paths to `git commit`: that ships hunks held out of the index.
+- Read the full diff of a file this session did not edit before you stage it. Name each changed file you leave out in the report.
 - `git commit` is its own shell call, so a commit gate that asks for a rerun repeats only the commit.
 - Without `c`, only show the message. With `--p`, push after the commit.
 

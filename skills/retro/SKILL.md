@@ -43,7 +43,7 @@ Show only the proposals that survive, with the reviewer's revisions, each as its
 
 ```
 Summary:  what changes and why, in plain words for a quick read, at most 15 words, no paths and no quoted rule text
-Proposal: what to add, change, merge or remove, in one line
+Proposal: the exact edit in one line: change "<old text>" to "<new text>", add "<new text>", or remove "<old text>"
 Where:    the target file (its source, not a generated copy); two files when a merge spans both
 Because:  the moment in this session, or the rule text, that shows the need
 Apply?    yes / edit / no

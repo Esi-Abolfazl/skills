@@ -72,7 +72,7 @@ prechecks() { # step 7's pre-checks bar --f on DEF (scope_for refuses that) -> f
   local remote; git symbolic-ref -q HEAD >/dev/null || return 1
   remote=$(remote_for)
   [ -z "$remote" ] || git merge-base --is-ancestor "$remote" HEAD || return 1
-  [ -z "$(git rev-list --merges "$(base_for)"..HEAD)" ]
+  [ -z "$(git rev-list --merges "$(scope_for "$@")"..HEAD)" ]
 }
 R=$(remote_name); DEF=$(def_for); REMOTE=$(remote_for); BASE=$(base_for)
 check "remote derived from upstream (=fork, not origin)" '[ "$R" = fork ]'
@@ -177,7 +177,10 @@ git reset -q --hard "$R/feat/x"
 # 4) merge commit in range -> stop
 git checkout -q main; commit README.md "main moved" "chore: main moved"; git push -q "$R" main
 git checkout -q feat/x; git merge -q --no-edit main >/dev/null
-check "guard: merge commit in BASE..HEAD -> stop"   '! prechecks'
+SIDE=$(prechecks && echo pass)
+git checkout -q main; git merge -q --no-ff --no-edit feat/x >/dev/null   # on DEF, BASE is HEAD: only SCOPE sees this merge
+check "guard: merge commit in SCOPE..HEAD -> stop, on a side branch and on the default branch" '[ -z "$SIDE" ] && ! prechecks'
+git reset -q --hard "$R/main"; git checkout -q feat/x
 
 # 5) default branch: plain `s` regroups only unpushed commits, `--f` is refused
 git checkout -q main
@@ -206,7 +209,7 @@ merge_step() { # merge_step <feature> <target> <gate cmd> -> sets MERGED (1/0), 
   git rev-parse --verify -q "refs/heads/$target" >/dev/null || return 1
   [ "$(git rev-parse --abbrev-ref HEAD)" != "$target" ] || return 1
   tu=$(git rev-parse --abbrev-ref "$target@{u}" 2>/dev/null)
-  if [ -n "$tu" ]; then git fetch -q "${tu%%/*}"; git merge-base --is-ancestor "$target" "$tu" || return 1; fi
+  if [ -n "$tu" ]; then git fetch -q "${tu%%/*}"; { git merge-base --is-ancestor "$target" "$tu" || git merge-base --is-ancestor "$tu" "$target"; } || return 1; fi
   [ -z "$(git status --porcelain --untracked-files=no)" ] || return 1
   FEATURE_UP=$(git rev-parse --abbrev-ref "$1@{u}" 2>/dev/null)
   git checkout -q "$target"; [ -n "$tu" ] && git merge -q --ff-only "@{u}"
@@ -269,9 +272,11 @@ check "m, pushed feature: target holds FEATURE_SHA"     'git merge-base --is-anc
 check "m, pushed feature: its upstream recorded for the report" '[ "$FEATURE_UP" = "$R/feat/m5" ]'
 git push -q "$R" main
 
-# 6) pre-checks: target ahead of its upstream, or current branch is the target -> refuse
+# 6) pre-checks: target and its upstream diverged, or current branch is the target -> refuse
 git checkout -q main; git commit -q --allow-empty -m "chore: local-only on main"; git checkout -q feat/m3
-check "m guard: target ahead of upstream -> refuse"     '! merge_step feat/m3 "$DEF" ./check.sh && [ "$(git rev-parse --abbrev-ref HEAD)" = feat/m3 ]'
+UP_OLD=$(git rev-parse "$R/main"); git push -q "$R" "$(git commit-tree "$R/main^{tree}" -p "$R/main" -m "chore: remote-only on main"):refs/heads/main"
+check "m guard: target and upstream diverged -> refuse" '! merge_step feat/m3 "$DEF" ./check.sh && [ "$(git rev-parse --abbrev-ref HEAD)" = feat/m3 ]'
+git push -q --force "$R" "$UP_OLD:refs/heads/main"; git fetch -q "$R"
 git checkout -q main
 check "m guard: on the target branch -> refuse"         '! merge_step main "$DEF" ./check.sh'
 
@@ -376,7 +381,7 @@ U=$(git rev-list HEAD --not --remotes $DEF | tail -1)
 SCOPE=$U^
 GIT_INDEX_FILE=$(mktemp -u) sh -c 'git read-tree HEAD && git add -A && git write-tree; rm -f "$GIT_INDEX_FILE"'
 git symbolic-ref -q HEAD
-git rev-list --merges $BASE..HEAD
+git rev-list --merges $SCOPE..HEAD
 S0=$(git rev-parse -q --verify refs/stash)
 git stash push -q
 git reset --soft <scope> && git reset
@@ -384,7 +389,7 @@ git diff --quiet $OLD HEAD
 git checkout <sha> && <typecheck command>
 git push --force-with-lease=<branch>:$REMOTE $R <branch>
 git rev-parse --verify refs/heads/<target>
-git merge-base --is-ancestor <target> $TU
+git merge-base --is-ancestor <target> $TU || git merge-base --is-ancestor $TU <target>
 git status --porcelain --untracked-files=no
 FEATURE_UP=$(git rev-parse --abbrev-ref $FEATURE@{u} 2>/dev/null)
 git merge --ff-only $FEATURE
