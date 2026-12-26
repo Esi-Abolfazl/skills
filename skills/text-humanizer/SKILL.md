@@ -44,7 +44,7 @@ When the text asks someone to decide (open product questions, choices with a def
 
 ```
 1. Can a patient cancel an appointment online?
-Our proposal: Yes, up to 2 hours before. A later cancellation leaves a slot the clinic can't refill.
+Our proposal: Yes, up to 2 hours before. A later cancellation leaves a slot the clinic can't refill (our guess).
 ```
 
 ## Hard rules

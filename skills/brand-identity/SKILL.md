@@ -24,7 +24,7 @@ A logo delivery is a strategic recommendation, not a drawing. The three failures
 4. **Diverge.** Write 10+ idea one-liners before drawing anything. The first ones will be the literal ones — the name illustrated ("Dawnroast" → sun + cup). Those are the ideas every competitor also had; keep going past them. Group survivors into 2–3 named directions.
 5. **Concepts.** Draft ≥3 concepts from ≥2 directions — each gets a name, a one-line idea, and a rough SVG sketch. Wordmark-first: add a symbol only if its idea survives one sentence without the name next to it.
 6. **Recommend one**, with a rationale that cites the positioning sentence and the landscape call, plus one honest line on each runner-up.
-7. **Build the recommended concept only.** Horizontal lockup, mark-only (if a mark exists), stacked where useful; full-color, single-color black, white/reverse. Masters are paths only — outline any font text (tested snippet in reference.md).
+7. **Build one concept only.** If the user is reachable, show the concepts and your recommendation, then wait for the pick. Otherwise build the recommendation. Horizontal lockup, mark-only (if a mark exists), stacked where useful; full-color, single-color black, white/reverse. Masters are paths only: outline any font text (tested snippet in reference.md).
 8. **Validate by rendering.** Rasterize at 16/32/48 px and full size, mono and reverse — then LOOK at the renders and fix what breaks. A legibility claim without an inspected render is not validation.
 9. **Deliver.** One presentation board (self-contained HTML, section order in reference.md), the spec, organized `svg/` + `png/` files, and a name-collision flag if a quick search shows the name visibly taken.
 
