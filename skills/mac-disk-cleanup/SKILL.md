@@ -17,10 +17,11 @@ Find what fills a Mac's disk, propose deletes with their rebuild cost, and delet
 
 Run nothing that deletes in this step.
 
-1. Record the free space: `df -h /`. Keep the number for step 5.
+1. Record the free space: `df -h /`. Keep the number for section 5.
 2. Find the large stores: `du -sh ~/Library/Developer/* ~/Library/Caches/* ~/.gradle ~/.cache/* 2>/dev/null | sort -h | tail -30`.
 3. Measure each tool's store with its own command. [targets.md](targets.md) lists each store: measure command, clean command, dry-run flag and rebuild cost.
 4. Find dead projects' build outputs under `<projects-root>`: `node_modules`, `.venv`, Rust `target`, `.next`, .NET `bin`/`obj`. Rank by last activity: `git -C <repo> log -1 --format=%cr`.
+5. Compare the total with the used space from `df -h /System/Volumes/Data` (`df -h /` shows only the system volume's own use). macOS privacy protection hides some `~/Library` folders from the shell: `du` reports "Operation not permitted", so a large gap can sit there. Ask the user for one Finder view, never one folder per message: open `~/Library`, choose List View, press Cmd+J, tick **Calculate all sizes**, click the **Size** column, wait until the sizes stop changing, and send a screenshot. Ignore the size of `Group Containers` when OrbStack is installed: its disk image shows its maximum size.
 
 `du` overstates on APFS. pnpm (11.x) clones files with copy-on-write, not hardlinks, so `du` counts each clone in full. Per-folder totals can sum past the disk size. Treat `du` as a ranking, not as the gain.
 
