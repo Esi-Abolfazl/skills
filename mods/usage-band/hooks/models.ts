@@ -129,6 +129,14 @@ function add(p, src, m, s,   k, q) {
 }
 END { for (k in I) { split(k, a, SUBSEP); print "S", a[1], a[2], a[3], I[k], O[k], R[k], Wr[k], C[k], H1[k] } }`
 
+// The query above through a file every window shares: a summary younger than $2 minutes is printed as it is, else the
+// ledger is read and the result kept. $1 summary, $2 minutes, $3 ledger ("" to read a young summary only), $4 the query
+// program, $5 to $7 D, W and M. Exit 4: no young summary and no ledger given.
+export const SUMMARY_SH = String.raw`if [ -n "$(find "$1" -mmin -"$2" 2>/dev/null)" ]; then cat "$1"; exit; fi
+[ -n "$3" ] || exit 4
+trap 'rm -f "$1.$$"' EXIT HUP INT TERM
+LC_ALL=C awk -v D="$5" -v W="$6" -v M="$7" "$4" "$3" > "$1.$$" && mv "$1.$$" "$1" && cat "$1"`
+
 // This session's own sums per model, all time (-v SID the session id), for main transcripts alone and for everything
 // with its subagents: the parity check's input. It is not known whether the engine's cost counts subagents, so both are priced.
 export const MODELS_SESSION_AWK = String.raw`$4 == SID { k = $3; A[k] += $6; B[k] += $7; C[k] += $8; D[k] += $9; E[k] += $10; if ($5 == "main") { a[k] += $6; b[k] += $7; c[k] += $8; d[k] += $9; e[k] += $10 } }

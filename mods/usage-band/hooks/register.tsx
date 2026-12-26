@@ -9,7 +9,7 @@ import { ACCENT } from './cells'
 import { PANEL_PAD, SLOT_UNDER, STRIP_PX, FRAME_USAGE, lookOf, panelSvg, parseFrameArgs, parseFrameFile, pickWithLabel } from './account'
 import type { Frames } from './account'
 import { VERSION } from './version'
-import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, SPANS_AWK, WINDOW_AWK, beatLine, isoSec, parseQuery, parseSpans, parseWindows, readingLine, windowStarts } from './models'
+import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, SPANS_AWK, SUMMARY_SH, WINDOW_AWK, beatLine, isoSec, parseQuery, parseSpans, parseWindows, readingLine, windowStarts } from './models'
 import { calibrate } from './calibrate'
 import { costOf, stale as pricesStale } from './prices'
 import { buildModels, buildView, layouts, liveLimits, polledFresh, shareSentence, spanKinds, unpricedSentence, windowKey, windowLabel, windowSpec } from './view'
@@ -92,17 +92,17 @@ const isRateLimit = (l: unknown): l is RateLimit => {
   const r = l as Partial<RateLimit> | null
   return typeof r?.kind === 'string' && typeof r.percentUsed === 'number' && (r.resetsAt === undefined || typeof r.resetsAt === 'string')
 }
-async function readKeptLimits($: EngineInterface): Promise<RateLimit[] | undefined> {
+async function readKeptLimits($: EngineInterface): Promise<{ at?: number; limits: RateLimit[] } | undefined> {
   const file = await limitsFile($)
   const r = file ? await $.process.run(['cat', file]).catch(() => undefined) : undefined
   if (r?.exitCode !== 0) return undefined
   try {
     const kept: unknown = JSON.parse(r.stdout)
-    const p = (kept as { plan?: unknown } | null)?.plan
+    const { plan: p, at } = (kept ?? {}) as { plan?: unknown; at?: unknown }
     if (typeof p === 'string' && p !== '') plan ??= p
     const list = Array.isArray(kept) ? kept : (kept as { limits?: unknown } | null)?.limits
     // Shared by every session and version: an entry not in this shape would break every draw.
-    return Array.isArray(list) ? list.filter(isRateLimit) : undefined
+    return Array.isArray(list) ? { ...(typeof at === 'number' ? { at } : {}), limits: list.filter(isRateLimit) } : undefined
   } catch {
     return undefined
   }
@@ -170,6 +170,9 @@ async function pollPlan($: EngineInterface) {
 // is not retried for BACKOFF_MS. Replace it when the engine exposes the account's limits itself.
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
 const BACKOFF_MS = 300_000
+// Another window's reading of the same account, kept this short a time ago, stands in for a poll of its own. With the
+// timer's minute on top a reading is never older than 105 s, inside POLLED_FRESH_MS.
+const SHARED_MS = 45_000
 let backoffUntil = 0
 let polling = false
 export function parseUsage(text: string): RateLimit[] {
@@ -199,12 +202,22 @@ export function parseUsage(text: string): RateLimit[] {
 }
 async function pollLimits($: EngineInterface) {
   const now = await $.clock.now()
-  if (polling || now < backoffUntil) return
+  if (polling) return
   // Fast turns would fetch once each; the timer's period is the freshness that matters.
   const at = (await load($)).limitsAt
   if (at !== undefined && now - at < POLL_MS / 2) return
   polling = true
   try {
+    const shared = await readKeptLimits($)
+    if (shared?.at !== undefined && shared.limits.length > 0 && shared.at <= now && now - shared.at < SHARED_MS) {
+      keptAt = shared.at
+      await update($, stats, s => ({ ...EMPTY, ...s, lastLimits: shared.limits, limitsAt: shared.at }))
+      // The window that polled it has logged it.
+      const acc = await accountTag($)
+      for (const l of shared.limits) if (l.resetsAt !== undefined && Number.isFinite(Date.parse(l.resetsAt))) written.set(readingId(acc, l.kind, windowKey(l.resetsAt)), l.percentUsed)
+      return
+    }
+    if (now < backoffUntil) return
     const auth = (await $.session.authorize())?.handle
     if (auth === undefined) return
     const r = await $.http.fetch(USAGE_URL, { auth, headers: { 'anthropic-beta': 'oauth-2025-04-20' } })
@@ -229,12 +242,13 @@ async function pollLimits($: EngineInterface) {
 // The readings log (hooks/models.ts SPANS_AWK reads it for the rate): a window's first reading, then a changed percent. A reload forgets what was
 // written and may write one duplicate.
 const written = new Map<string, number>()
+const readingId = (acc: string, kind: string, key: string) => `${acc} ${kind} ${key}`
 async function logReadings($: EngineInterface, limits: RateLimit[], now: number) {
   const [acc, dir] = [await accountTag($), await modelsDir($)]
   for (const l of limits) {
     if (l.resetsAt === undefined || !Number.isFinite(Date.parse(l.resetsAt))) continue
     const key = windowKey(l.resetsAt)
-    const id = `${acc} ${l.kind} ${key}`
+    const id = readingId(acc, l.kind, key)
     if (written.get(id) === l.percentUsed) continue
     await appendLine($, `${dir}/readings`, readingLine(acc, l.kind, key, now, l.percentUsed))
     written.set(id, l.percentUsed)
@@ -247,10 +261,15 @@ async function logReadings($: EngineInterface, limits: RateLimit[], now: number)
 const SCAN_BYTES = 500_000_000
 const SCAN_RUNS = 40
 const SCAN_MS = 300_000
+// Below SCAN_MS, so the first timer to fire after it renews the shared summary for every window.
+const SUMMARY_MIN = 4
 let scanning = false
 let parityWanted = false
 let lastQuery = ''
-async function scanModels($: EngineInterface, parity = false) {
+let lastSummary = ''
+// The scan and the period query each take seconds and grow with the ledger, so windows share them: an idle window has no
+// use of its own to add, and reads the summary another window left. own: this window has messages to find.
+async function scanModels($: EngineInterface, parity = false, own = parity) {
   if (scanning) {
     parityWanted ||= parity
     return
@@ -259,16 +278,32 @@ async function scanModels($: EngineInterface, parity = false) {
   parityWanted ||= parity
   try {
     const dir = await modelsDir($)
+    const periods = async (ledger: string) => {
+      const { D, W, M } = windowStarts(await $.clock.now())
+      return $.process.run(['/bin/sh', '-c', SUMMARY_SH, 'sh', `${dir}/summary`, String(SUMMARY_MIN), ledger, MODELS_QUERY_AWK, D, W, M])
+    }
+    if (!own && !(await isActive($))) {
+      const q = await periods('')
+      if (q.exitCode === 0) {
+        if (q.stdout !== lastSummary) await update($, stats, s => ({ ...EMPTY, ...s, models: parseQuery(q.stdout), modelsMore: false, modelsError: undefined }))
+        lastSummary = q.stdout
+        return
+      }
+    }
     for (let run = 0; run < SCAN_RUNS; run++) {
       const started = await $.clock.now()
       const r = await $.process.run(['/bin/sh', '-c', MODELS_SH, 'sh', `${await configDir($)}/projects`, dir, MODELS_AWK, String(SCAN_BYTES)], { timeoutMs: 120_000 })
       // 3: another session holds the lock; its ledger is read below all the same.
       if (r.exitCode !== 0 && r.exitCode !== 3) throw new Error(`models scan exited ${r.exitCode}: ${r.stderr.slice(0, 120)}`)
-      const now = await $.clock.now()
-      const { D, W, M } = windowStarts(now)
-      const q = await $.process.run(['awk', '-v', `D=${D}`, '-v', `W=${W}`, '-v', `M=${M}`, MODELS_QUERY_AWK, `${dir}/ledger.2`])
-      if (q.exitCode !== 0) throw new Error(`models query exited ${q.exitCode}`)
       const more = r.exitCode === 0 && r.stdout.includes('more')
+      // Only a scan that read everything may leave a summary for the others.
+      let q = more ? undefined : await periods(r.exitCode === 0 ? `${dir}/ledger.2` : '')
+      if (q === undefined || q.exitCode === 4) {
+        const { D, W, M } = windowStarts(await $.clock.now())
+        q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `D=${D}`, '-v', `W=${W}`, '-v', `M=${M}`, MODELS_QUERY_AWK, `${dir}/ledger.2`])
+      }
+      if (q.exitCode !== 0) throw new Error(`models query exited ${q.exitCode}`)
+      lastSummary = q.stdout
       const check = parityWanted && !more ? await sessionParity($, dir) : undefined
       if (check !== undefined) parityWanted = false
       // Only after a scan that read everything: a locked-out or partial one leaves the ledger behind, so the old windows stay.
@@ -329,7 +364,7 @@ async function fitRates($: EngineInterface, dir: string, end: number): Promise<C
 async function sessionParity($: EngineInterface, dir: string) {
   const engine = (await $.session.usage().catch(() => undefined))?.cost?.usd
   if (engine === undefined) return undefined
-  const q = await $.process.run(['awk', '-v', `SID=${await $.session.id()}`, MODELS_SESSION_AWK, `${dir}/ledger.2`])
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, MODELS_SESSION_AWK, `${dir}/ledger.2`])
   if (q.exitCode !== 0) return undefined
   const rows = parseQuery(q.stdout)
   const price = (source: 'main' | 'all') => rows.filter(r => r.source === source).reduce((n, r) => n + (costOf(r.model, r) ?? 0), 0)
@@ -362,10 +397,13 @@ async function beat($: EngineInterface) {
   const [sid, acc, dir] = [await $.session.id(), await accountTag($), await modelsDir($)]
   await appendLine($, `${dir}/beats`, beatLine(sid, acc, at))
 }
-async function beatIfActive($: EngineInterface) {
+async function isActive($: EngineInterface) {
   const now = await $.clock.now()
   for (const [k, at] of openSteps) if (now - at > STEP_MAX_MS) openSteps.delete(k)
-  if (openSteps.size > 0 || now - lastActivity <= ACTIVE_MS) await beat($)
+  return openSteps.size > 0 || now - lastActivity <= ACTIVE_MS
+}
+async function beatIfActive($: EngineInterface) {
+  if (await isActive($)) await beat($)
 }
 
 const fail = ($: EngineInterface, scanError: string) => update($, stats, s => ({ ...EMPTY, ...s, scanError }))
@@ -416,11 +454,13 @@ export const register: Register = (on, options) => {
     // The cost so far is the baseline the next turn's own cost is measured from.
     const usd = (await $.session.usage().catch(() => undefined))?.cost?.usd
     const kept = await readKeptLimits($)
-    await update($, stats, s => ({ ...EMPTY, ...s, costBase: usd ?? s.costBase, lastLimits: kept ?? s.lastLimits }))
+    await update($, stats, s => ({ ...EMPTY, ...s, costBase: usd ?? s.costBase, lastLimits: kept?.limits ?? s.lastLimits }))
     // Scan state of sessions untouched for two weeks is only a cache: a resumed one rescans in full.
     await $.process.run(['find', `${await configDir($)}/usage-band`, '-name', '*.state*', '-mtime', '+14', '-delete']).catch(() => undefined)
     $.clock.every(SCAN_MS, () => void scanModels($))
-    $.clock.after(1, () => void scanModels($))
+    // A resumed session has use of its own to count; a new one has none yet.
+    const resumed = (await $.session.turns().catch(() => 1)) > 0
+    $.clock.after(1, () => void scanModels($, false, resumed))
     $.clock.after(1, () => void pollLimits($))
     await beatIfActive($).catch(() => undefined)
     await refresh($)

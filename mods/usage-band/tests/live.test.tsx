@@ -214,7 +214,7 @@ describe('session share, scan to screen', () => {
       { kind: 'five_hour', percentUsed: 14, resetsAt: new Date(NOW + 2 * 3_600_000 + 400).toISOString() },
       { kind: 'seven_day', percentUsed: 30, resetsAt: new Date(NOW + 50 * 3_600_000 + 400).toISOString() },
     ] } }))
-    o('session.turns', () => ({ value: 0 }))
+    o('session.turns', () => ({ value: 1 }))
     o('session.id', () => ({ value: 'S' }))
     o('command.register', () => ({ value: undefined }))
     o('session.start', ((_$: unknown, e: unknown) => e) as never)

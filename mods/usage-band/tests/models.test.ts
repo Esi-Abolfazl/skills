@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import type { ModelRow } from '../types'
-import { APPEND_SH, hourOf, parseQuery, windowStarts } from '../hooks/models'
+import { APPEND_SH, MODELS_QUERY_AWK, hourOf, parseQuery, windowStarts } from '../hooks/models'
 import { costOf, stale } from '../hooks/prices'
 import { buildModels } from '../hooks/view'
 
@@ -78,7 +78,7 @@ describe('models card in the pane', () => {
     o('command.register', () => ({ value: undefined }))
     o('session.start', ((_$: unknown, e: unknown) => e) as never)
     o('session.usage', () => ({ value: { startedAt: NOW, context: { tokens: 1000, window: 10_000, percent: 10 }, rateLimits: [], cost: { usd: 1 } } }))
-    o('process.run', ((_$: unknown, e: { argv: string[] }) => ({ value: { ...done, stdout: e.argv[0] === 'awk' ? QUERY : '' } })) as never)
+    o('process.run', ((_$: unknown, e: { argv: string[] }) => ({ value: { ...done, stdout: e.argv.includes(MODELS_QUERY_AWK) ? QUERY : '' } })) as never)
 
     await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true } as never)
     await clock.advance(10)
