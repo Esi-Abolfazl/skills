@@ -33,7 +33,7 @@ glab issue update <iid> --unlabel "<ready label>" --label "<in-progress label>"
 ## 2. Worker: plan and review
 
 1. `glab issue view <iid> --comments` and every issue it links. The issue's acceptance lines are the Definition of Done; the plan must cover each one.
-2. `/plan-draft` from the issue, with the plan written to the main checkout's `.claude/plans/`. At a fork the skill would stop on: decide from the sources and log it, or, if no source decides it, return `PARKED` with the question.
+2. `/plan-draft` from the issue, with the plan written to the main checkout's `.claude/plans/`. At a fork the skill would stop on: decide from the sources and log it. If no source decides it, follow the `afk` skill, "Every question, in this order". Return `PARKED` only when that skill says it waits. If you cannot start an agent for the second opinion, write `QUESTION` with the options to the status file and return: the orchestrator gets the opinions and sends you the decision.
 3. Its cold review (plan-draft's review phase) runs in a fresh subagent. REVISE: apply the findings, one more fresh review. A second REVISE: `PARKED` with the findings.
 4. APPROVE: set `status: approved` and the `approved_by:` line. Report the files the plan touches.
 
@@ -41,7 +41,7 @@ The orchestrator holds an item's build while another in-flight item's plan touch
 
 ## 3. Worker: build, gate, walk
 
-1. `/plan-execute <plan>`, narrowest check per task. A divergence the plan does not cover: decide and log, or `PARKED`.
+1. `/plan-execute <plan>`, narrowest check per task. A divergence the plan does not cover, or a `PARKED` question from plan-execute: decide it as in section 2, item 2.
 2. One conventional commit for the item, `Closes #<iid>` in its body.
 3. **Gate, without e2e**, since the merge queue owns e2e: `<gate command> --skip <e2e gate>` (for example `pnpm gates --skip e2e-critical`). A red gate that the baseline also shows is environmental: note it, move on. Anything else is the item's until the same gate, run on `origin/main`, fails the same way.
 4. **Get the Definition of Done walked by a fresh agent**: SKILL.md, Human QA. If you cannot start one, write `READY-TO-WALK` with the commit SHA and worktree path to the status file and return: the orchestrator starts the walker and sends you the result. Evidence goes in `.claude/handoff-queue/<date>/wi-<iid>/` in the main checkout (absolute path), never in a commit.
@@ -80,7 +80,7 @@ Copy each run's gate output and the `e2e.log` lines into `.claude/handoff-queue/
 
 ## Parked: #<iid>, why, branch (pushed), last green check
 
-## Decisions I took for you (one line each; full log: decisions.md)
+## Decisions I took for you (the `afk` skill's table, NOT SURE rows first; full log: decisions.md)
 
 ## Found, not fixed: handoff paths
 

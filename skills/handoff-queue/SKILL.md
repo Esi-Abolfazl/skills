@@ -33,7 +33,7 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 
 - **Plan approval** is the cold plan-review APPROVE, recorded on the plan as `approved_by: handoff-queue (plan-review APPROVE, <date>)`. When the project says plans need the owner's approval, it is not: park the item under Decide with the plan path.
 - **Merge approval** (milestone queue only) is the item's Definition of Done, observed: every acceptance line holds (walked per Human QA), gates are green on the exact head, and the merge queue's end-to-end run passed. Then the project's own ship command merges it: one item, one MR or commit, so the items that wait on it build on `main`. A project with no ship command stops at READY-TO-SHIP on the item's pushed branch, with the SHA.
-- **Decide, don't ask.** An ambiguous acceptance line: build the reading that matches the item's sources (its plan, PRD, decision issues), and log it in `decisions.md` and the commit or MR. A question no source answers: park the item (Parking), never the run.
+- **Decide, don't ask.** An ambiguous acceptance line: build the reading that matches the item's sources (its plan, PRD, decision issues), and log it in `decisions.md` and the commit or MR. A question no source answers goes through the `afk` skill's steps (a test or a run first, then second opinions from QA, the product manager or a maintainer). Park the item only when `afk` says it waits for the owner, never the run.
 
 ## Never
 
@@ -56,7 +56,7 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
    - No `target:`: it is this repo's.
    - `target:` names another repo (plan-handoff step 1 defines the name): not yours to build. List it under Not reached with its target.
    - Park it, unbuilt, when its contract contradicts a product rule or anti-goal, whatever the handoff or an approved plan says the user wants. A contradiction is a rule that speaks about this case and says otherwise. A case the rule never considered (a price rule that does not mention an empty cart) is an ambiguity: decide it, log it, and list it in the report.
-   - `status: planned` with a `plan:`: run that plan with plan-execute when it is approved. A draft gets a cold plan-review first, and APPROVE approves it. Park it under Decide when the project says plans need the owner's approval. Where plan-execute would pause or ask, revert the item and park it under Decide with its options.
+   - `status: planned` with a `plan:`: run that plan with plan-execute when it is approved. A draft gets a cold plan-review first, and APPROVE approves it. Park it under Decide when the project says plans need the owner's approval. Where plan-execute would pause or ask, take its question through `afk`. When it waits for the owner, revert the item and park it under Decide with its options.
    - Park it when it needs a decision only the owner can make (a new dependency, a schema or public API change, spend, a wording the user signs), or when it lands under an ask-first rule (see Never).
    - Park it when it states a problem that doesn't reproduce on the current code.
    - Park it when it must change a file that already had uncommitted edits when the run started (`git status --short`, recorded in `queue.md`; the item's own handoff file does not count): those are the user's, and they would end up in the item's commit or stash.
@@ -87,7 +87,7 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 7. **Leave the report**, in this order, as your final message (and kept current in the state folder). Open with a headline count (done, parked, not reached); within each section, red items first; details in [reference.md](reference.md):
    - **Decide**: one line per parked item that needs the user: the question, the rule or evidence it hit (`PRODUCT.md:4`, copied from `grep -n` output, never counted by eye), your proposed default.
    - **Done**: per item, the commit, each Acceptance command with its real output, the gate result, and the Human QA evidence or the line recording that no screen shows the effect.
-   - **Decisions I took for you**: one line per ambiguous line you resolved, with the reading you built.
+   - **Decisions I took for you**: the `afk` skill's decision table, the NOT SURE rows first, with the line that says how to change one.
    - **Parked**: items parked for a failing gate or no repro, with the output and the last green check.
    - **Found, not fixed**: defects seen on the way, each with `file:line` and a handoff file written for it.
    - **Not reached**: other repos' handoffs with their target, anything left, and why (blocked by which item, or no slot before morning).
@@ -110,7 +110,7 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 
 ## Parking
 
-A parked item gets the tracker's blocked label (for example `glab issue update <iid> --label "<blocked label>"`) or, for a handoff, a Decide line with the file left open. One comment on the issue ("<date>: parked, <the question, the options, a recommendation>"), its work kept, and a line in the report. A milestone run pushes the branch for the morning. In a handoff queue the branch is shared, so "revert the item" means: unstage first (`git reset -q -- <the item's paths>`, or git saves the stash and then leaves the changes in place), then `git stash push -u -m "parked: <item>" -- <the item's paths>`. After it, `git status --short -- <the item's paths>` must print nothing: if it does not, stop the run and report. Put the stash message in `queue.md` and in the item's report line. Never use `git clean` or a whole-tree reset: the checkout can hold untracked handoffs and the user's own files. Every item it blocks stays unready.
+A parked item gets the tracker's blocked label (for example `glab issue update <iid> --label "<blocked label>"`) or, for a handoff, a Decide line with the file left open. One comment on the issue ("<date>: parked, <the question, the options, a recommendation>"), its work kept, and a line in the report. A milestone run pushes the branch for the morning. In a handoff queue and a board run the branch is shared, so "revert the item" means: unstage first (`git reset -q -- <the item's paths>`, or git saves the stash and then leaves the changes in place), then `git stash push -u -m "parked: <item>" -- <the item's paths>`. After it, `git status --short -- <the item's paths>` must print nothing: if it does not, stop the run and report. Put the stash message in `queue.md` and in the item's report line. Never use `git clean` or a whole-tree reset: the checkout can hold untracked handoffs and the user's own files. Every item it blocks stays unready.
 
 ## Common mistakes
 
@@ -127,7 +127,7 @@ A parked item gets the tracker's blocked label (for example `glab issue update <
 | Building on top of a parked prerequisite | Step 3: the dependent stays unbuilt. |
 | Stopping after the first park | Step 6: never stop early; park the item, keep the queue. |
 | Pushing a handoff queue's branch so the user "sees it in the morning" | Step 6: local commits only. Only a milestone run pushes, and only item branches. |
-| Asking the user, or waiting for an answer | Never: decide from the sources and log it, or park the item. |
+| Asking the user, or waiting for an answer | Never: decide as `afk` describes and log it, or park the item. |
 | Two e2e runs at once | Only one e2e run at a time: the merge queue's in a milestone run, the serial item loop's in a handoff queue. |
 | Skipping the walk because the item "looks backend only" | Human QA: find the screen that shows the effect first; skip only when none does, and say so. |
 | Moving an item to Done with a "walk limit" note | Serve the page over http first; a walk that never happened is never green. |
