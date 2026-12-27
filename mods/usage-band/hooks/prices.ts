@@ -56,5 +56,11 @@ export function costOf(model: string, t: Tokens): number | undefined {
   return r && (t.input * r.input + t.output * r.output + t.cacheRead * r.cacheRead + (t.cacheWrite - hour) * r.cacheWrite + hour * 2 * r.input) / 1e6
 }
 
+// Times when the limits count use at a fraction of its usual weight: from, to (UTC), weight. The API price is unchanged.
+// Source: https://support.claude.com/en/articles/19096155-holiday-2026-usage-promotion, read 2026-12-27.
+// shortcut: a hand-kept list; a promotion missing here skews the share for about a week after it starts or ends.
+// The same happens to an account the promotion leaves out: the list applies to every account.
+export const PROMOS = [['2026-12-21T19:00:00', '2027-01-04T00:00:00', 0.5]].map(p => p.join(',')).join(';')
+
 // The prices have drifted from the engine's cost: a gap over 15 % and over $0.50.
 export const stale = (est: number, engine: number) => Math.abs(est - engine) > 0.5 && Math.abs(est - engine) > 0.15 * engine

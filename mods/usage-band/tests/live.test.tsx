@@ -276,11 +276,11 @@ describe('session share, scan to screen', () => {
     expect(x.drawn).toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">≈14%</)
   })
 
-  test('a limit with too few spans for a confident rate has no share; another limit keeps its own', async ($, on) => {
+  test('too few 5-hour spans for a confident rate: no share, on the 7-day limit either (its rate comes from the 5-hour one)', async ($, on) => {
     await run($, on, '', 0, P('five_hour', 7) + P('seven_day', 10))
     const x = await sources($)
     expect(x.five).toBe(false)
-    expect(x.seven).toBe(true)
+    expect(x.seven).toBe(false)
     expect(x.drawn).not.toMatch(/class="t" style="fill:#[0-9a-f]{6}" x="[\d.]+" y="[\d.]+">≈14%</)
   })
 

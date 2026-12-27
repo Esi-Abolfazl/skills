@@ -31,6 +31,8 @@ import type { ModelRow, SpanPair, SpanUse, WindowUse } from '../types'
 //      and spans that rose more than this Mac's use explains dropped. Own untagged rows leave a range (view.ts
 //      sessionShare): within the gap limit it shows as one estimate, its midpoint; wider, the share is hidden. Never a
 //      range on screen, and never a figure without the ≈: no local check proves the bar holds no outside use.
+//      The 7-day rate is the 5-hour rate times how much the two bars rise together (hooks/calibrate.ts), never a fit of
+//      its own while that is known. A bar reset early starts over: use from before the reset is not in it.
 //   5. "default" is the tag of a window with no account id: a stand-in, not an account. It is never the same account as
 //      a real id, so a row tagged one way against a query for the other counts as untagged.
 // shortcut: no pruning (about 100 bytes a message, 13 MB at 130k messages); prune rows older than a year when the ledger passes 100 MB.
@@ -190,18 +192,49 @@ function rowTag(   tag, x, b, k, n, e, i) {
   if (tag != "" && (tag == "default") != (ACC == "default")) tag = ""
   return tag
 }
+# ACC's readings from FROM0 to UPTO of the kinds in PFX, per kind and key, sorted by time: RN count, RT times, RV percents.
+function loadReads(from0,   rf, j, rec, f, g, n, i, t, v, m) {
+  rf[1] = READS1; rf[2] = READS
+  for (j = 1; j <= 2; j++) {
+    if (rf[j] == "") continue
+    while ((getline rec < rf[j]) > 0) {
+      if (split(rec, f, " ") < 5 || f[1] != ACC || !(f[2] in PFX) || f[4] < from0 || f[4] > UPTO) continue
+      g = f[2] SUBSEP f[3]; n = ++RN[g]; RT[g, n] = f[4]; RV[g, n] = f[5] + 0
+    }
+    close(rf[j])
+  }
+  for (g in RN) for (i = 2; i <= RN[g]; i++) {
+    t = RT[g, i]; v = RV[g, i]
+    for (m = i - 1; m >= 1 && (RT[g, m] > t || (RT[g, m] == t && RV[g, m] > v)); m--) { RT[g, m + 1] = RT[g, m]; RV[g, m + 1] = RV[g, m] }
+    RT[g, m + 1] = t; RV[g, m + 1] = v
+  }
+}
+# A bar that falls inside its window was reset early (Claude hands out resets; resetsAt stays). A point or two is reading order.
+function isReset(high, v) { return v <= high - 3 }
+# How much of a row's use the limits count: PROMOS is "from,to,weight" joined by ";" (hooks/prices.ts).
+function weight(t,   n, p, f, i) {
+  n = split(PROMOS, p, ";")
+  for (i = 1; i <= n; i++) { split(p[i], f, ","); if (t >= f[1] && t < f[2]) return f[3] + 0 }
+  return 1
+}
 `
 
 // This session's use in each limit window, by class and model (rules 3 to 5 above). -v SID ACC UPTO SLACK BEATS BEATS1
 // (beats and beats.1), and LIM: per limit "kind,start,prefix,key" joined by ";", start the window's first second, prefix
-// the model ids it counts ("" for all), key its windowKey.
+// the model ids it counts ("" for all), key its windowKey. READS READS1 (readings and readings.1): a window that was reset
+// early starts at that reset. PROMOS: tokens in the output are weighted by what the limits count, here and in SPANS_AWK.
 // Classes: selfT (tagged ACC), selfU (untagged). Rows of another account or another session count nowhere. Rows after
 // UPTO (the scan's start) are left out: files read after it may not be in the ledger yet.
 // Output: W kind class model in out cacheRead cacheWrite cacheWrite1h.
-export const WINDOW_AWK = TAG_AWK + String.raw`function add(k, c,   key) { key = LK[k] SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9; H1[key] += $10 }
+export const WINDOW_AWK = TAG_AWK + String.raw`function add(k, c,   key, x) { key = LK[k] SUBSEP c SUBSEP $3; x = weight($2); I[key] += x * $6; O[key] += x * $7; R[key] += x * $8; Wr[key] += x * $9; H1[key] += x * $10 }
 BEGIN {
   nl = split(LIM, ls, ";")
-  for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; if (k == 1 || f[2] < MIN) MIN = f[2] }
+  for (k = 1; k <= nl; k++) { split(ls[k], f, ","); LK[k] = f[1]; LS[k] = f[2]; LP[k] = f[3]; LG[k] = f[1] SUBSEP f[4]; PFX[f[1]] = f[3]; if (k == 1 || f[2] < MIN) MIN = f[2] }
+  if (nl > 0) loadReads(MIN)
+  for (k = 1; k <= nl; k++) {
+    g = LG[k]; top = RV[g, 1]
+    for (i = 2; i <= RN[g]; i++) { if (isReset(top, RV[g, i])) { LS[k] = RT[g, i]; top = RV[g, i] } else if (RV[g, i] > top) top = RV[g, i] }
+  }
   if (nl > 0) { LO = secs(MIN) - SLACK; HI = secs(UPTO) + SLACK; loadBeats() }
 }
 nl > 0 && $4 == SID && $2 >= MIN && $2 <= UPTO {
@@ -216,7 +249,8 @@ END { for (key in I) { split(key, a, SUBSEP); print "W", a[1], a[2], a[3], I[key
 // "kind,prefix" joined by ";", prefix as in WINDOW_AWK's LIM.
 // Readings hold duplicates and lines out of order (several windows log the same limit), so each kind and key is sorted by
 // time first. A pair is two readings where the second is a strict rise over the last one kept: an equal or lower value is
-// skipped, and the pair starts at the time its lower value was first seen (readings are logged on change).
+// skipped, and the pair starts at the time its lower value was first seen (readings are logged on change). An early reset
+// starts over from its own value.
 // A ledger row goes to the pair whose (t0, t1] holds its time. Hour-only rows predate the readings log and go nowhere.
 // Output: P kind key t0 t1 dpct per pair (with or without local use); U kind key t0 class model in out cacheRead
 // cacheWrite cacheWrite1h, class T (tagged ACC) or X (untagged). Rows of another account count nowhere.
@@ -224,24 +258,11 @@ export const SPANS_AWK = TAG_AWK + String.raw`BEGIN {
   LO = secs(FROM) - SLACK; HI = secs(UPTO) + SLACK; loadBeats()
   nk = split(KINDS, ks, ";")
   for (i = 1; i <= nk; i++) { split(ks[i], f, ","); PFX[f[1]] = f[2] }
-  rf[1] = READS1; rf[2] = READS
-  for (j = 1; j <= 2; j++) {
-    if (rf[j] == "") continue
-    while ((getline rec < rf[j]) > 0) {
-      if (split(rec, f, " ") < 5 || f[1] != ACC || !(f[2] in PFX) || f[4] < FROM || f[4] > UPTO) continue
-      g = f[2] SUBSEP f[3]; n = ++RN[g]; RT[g, n] = f[4]; RV[g, n] = f[5] + 0
-    }
-    close(rf[j])
-  }
+  loadReads(FROM)
   for (g in RN) {
-    for (i = 2; i <= RN[g]; i++) {
-      t = RT[g, i]; v = RV[g, i]
-      for (m = i - 1; m >= 1 && (RT[g, m] > t || (RT[g, m] == t && RV[g, m] > v)); m--) { RT[g, m + 1] = RT[g, m]; RV[g, m + 1] = RV[g, m] }
-      RT[g, m + 1] = t; RV[g, m + 1] = v
-    }
     split(g, kk, SUBSEP)
     pt = RT[g, 1]; pv = RV[g, 1]
-    for (i = 2; i <= RN[g]; i++) if (RV[g, i] > pv) {
+    for (i = 2; i <= RN[g]; i++) if (isReset(pv, RV[g, i])) { pt = RT[g, i]; pv = RV[g, i] } else if (RV[g, i] > pv) {
       n = ++NP[kk[1]]; P0[kk[1], n] = pt; P1[kk[1], n] = RT[g, i]; PK[kk[1], n] = kk[2]; PD[kk[1], n] = RV[g, i] - pv
       pt = RT[g, i]; pv = RV[g, i]
     }
@@ -264,7 +285,7 @@ length($2) >= 19 && $2 > FROM && $2 <= UPTO {
     lo = 1; hi = NP[k]; p = 0
     while (lo <= hi) { m = int((lo + hi) / 2); if (P0[k, m] < $2) { p = m; lo = m + 1 } else hi = m - 1 }
     if (p == 0 || $2 > P1[k, p]) continue
-    key = k SUBSEP p SUBSEP c SUBSEP $3; I[key] += $6; O[key] += $7; R[key] += $8; Wr[key] += $9; H1[key] += $10
+    key = k SUBSEP p SUBSEP c SUBSEP $3; x = weight($2); I[key] += x * $6; O[key] += x * $7; R[key] += x * $8; Wr[key] += x * $9; H1[key] += x * $10
   }
 }
 END { for (key in I) { split(key, a, SUBSEP); print "U", a[1], PK[a[1], a[2]], P0[a[1], a[2]], a[3], a[4], I[key], O[key], R[key], Wr[key], H1[key] } }`

@@ -29,6 +29,8 @@ export const CONFIDENT_SPANS = 8
 const UNTAGGED_MAX = 0.1
 const ROUNDS = 3
 const LAG_PCT = 3
+// 7-day points behind the ratio: at 20, whole-percent rounding leaves it within about 10%.
+const RATIO_MIN_PCT = 20
 const FAMILY_SHARE = 0.2
 
 // Family by model name ("mythos" apart from "fable"); prices.ts keys by model id and prices Mythos as Fable, so the two differ.
@@ -179,7 +181,32 @@ function fit(spans: Span[], rounds: number): Fit & { kept: Span[] } {
   return { rate, factors: factorsOf(kept, rate), kept }
 }
 
+// 7-day points per 5-hour point, from the bars alone: the same use raises both, wherever it ran, so outside use and prices
+// cannot bias it. A 7-day step counts when it was seen inside a 5-hour window whose rise is known. undefined: too few steps.
+export function weeklyPerFiveHour(pairs: SpanPair[]): number | undefined {
+  const first = new Map<string, string>()
+  let five = 0
+  for (const p of pairs) {
+    if (p.kind !== 'five_hour') continue
+    five += p.dpct
+    if (!(first.get(p.key)! <= p.t0)) first.set(p.key, p.t0)
+  }
+  const windows = [...first]
+  const seven = pairs.filter(p => p.kind === 'seven_day' && windows.some(([key, t0]) => p.t1 > t0 && p.t1 <= key)).reduce((n, p) => n + p.dpct, 0)
+  return seven >= RATIO_MIN_PCT && five > 0 ? seven / five : undefined
+}
+
+// The 7-day rate is the 5-hour rate times that ratio. A 7-day span takes hours, so nearly every one holds outside use and a
+// fit of its own reads high: it is used only for an account with no 5-hour limit. Too few steps: no rate (kept 0), no share.
 export function calibrate(pairs: SpanPair[], uses: SpanUse[]): Calibration[] {
+  const fits = fitKinds(pairs, uses)
+  const five = fits.find(f => f.kind === 'five_hour')
+  const ratio = weeklyPerFiveHour(pairs)
+  if (five === undefined) return fits
+  return fits.map(f => (f.kind !== 'seven_day' ? f : ratio === undefined ? { ...f, kept: 0 } : { ...five, kind: f.kind, rate: five.rate * ratio, halves: five.halves.map(h => ({ ...h, rate: h.rate * ratio })) as Calibration['halves'] }))
+}
+
+function fitKinds(pairs: SpanPair[], uses: SpanUse[]): Calibration[] {
   const kinds = [...new Set(pairs.map(p => p.kind))]
   return kinds.map(kind => {
     const { spans, dropped } = spansOf(

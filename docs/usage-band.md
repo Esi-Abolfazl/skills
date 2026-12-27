@@ -27,7 +27,9 @@ Click a card, or type `/usage-band`. The pane adds what the band has no room for
 
 After a while, a brighter part of the 5-hour and 7-day bars shows how much of the limit this session used, for example `■≈12%`. It's an estimate. Claude doesn't report this number, so usage-band learns it from how your limits rose against your use on this machine over the last 7 days.
 
-- It stays hidden until there's enough to go on: a few working sessions for the 5-hour limit, several days for the 7-day one.
+- It stays hidden until there's enough to go on: a few working sessions for the 5-hour limit, and a bit longer for the 7-day one, which is worked out from how the two bars rise together.
+- The two figures are shares of different limits. The 7-day limit is several times bigger, so the same work is a smaller share of it. In a session that runs through several 5-hour windows, the 7-day figure keeps growing while the 5-hour one starts over.
+- An early limit reset starts the count over, and use during a Claude promotion counts at the promotion's rate.
 - It can read high on days when you also use Claude a lot somewhere else.
 - It's hidden when a model has no known price (the card then says "no price"), or when the same session ran in two accounts and the split isn't clear.
 - What this session used on another device isn't counted.

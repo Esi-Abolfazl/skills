@@ -11,7 +11,7 @@ import type { Frames } from './account'
 import { VERSION } from './version'
 import { APPEND_SH, BEAT_MS, BEAT_SLACK_S, LOG_KEEP_MS, LOG_PRUNE_BYTES, MODELS_AWK, MODELS_QUERY_AWK, MODELS_SESSION_AWK, MODELS_SH, PERIODS, PRUNE_LOG_SH, PRUNE_TURNS_SH, SOURCES, SPANS_AWK, SUMMARY_SH, WINDOW_AWK, beatLine, isoSec, parseQuery, parseSpans, parseWindows, readingLine, windowStarts } from './models'
 import { calibrate } from './calibrate'
-import { costOf, stale as pricesStale } from './prices'
+import { PROMOS, costOf, stale as pricesStale } from './prices'
 import { buildModels, buildView, isRateLimit, layouts, liveLimits, polledFresh, shareSentence, spanKinds, unpricedSentence, windowKey, windowLabel, windowSpec } from './view'
 
 type ClientEl = (p: { key: string; module: string; props: unknown; width: string; height?: string }) => never
@@ -384,7 +384,7 @@ async function sessionWindows($: EngineInterface, dir: string, end: number) {
   const now = await $.clock.now()
   const { lim, keys } = windowSpec(liveLimits(await load($), usage, now).limits)
   if (lim === '') return none
-  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger.2`])
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `SID=${await $.session.id()}`, '-v', `ACC=${await accountTag($)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `PROMOS=${PROMOS}`, '-v', `LIM=${lim}`, WINDOW_AWK, `${dir}/ledger.2`])
   return q.exitCode === 0 ? parseWindows(q.stdout, keys) : none
 }
 // The rate per limit kind (hooks/calibrate.ts) from the last FIT_DAYS of readings, at most every CALIBRATE_MS, and at once
@@ -396,7 +396,7 @@ let lastCalibration: Calibration[] | undefined
 async function fitRates($: EngineInterface, dir: string, end: number): Promise<Calibration[] | undefined> {
   const [now, acc] = [await $.clock.now(), await accountTag($)]
   if (acc === calibrated.acc && now - calibrated.at < CALIBRATE_MS) return undefined
-  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `ACC=${acc}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `FROM=${isoSec(end - FIT_DAYS * 86_400_000)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `KINDS=${spanKinds()}`, SPANS_AWK, `${dir}/ledger.2`], { timeoutMs: 120_000 })
+  const q = await $.process.run(['env', 'LC_ALL=C', 'awk', '-v', `ACC=${acc}`, '-v', `SLACK=${BEAT_SLACK_S}`, '-v', `BEATS=${dir}/beats`, '-v', `BEATS1=${dir}/beats.1`, '-v', `READS=${dir}/readings`, '-v', `READS1=${dir}/readings.1`, '-v', `FROM=${isoSec(end - FIT_DAYS * 86_400_000)}`, '-v', `UPTO=${isoSec(end)}`, '-v', `PROMOS=${PROMOS}`, '-v', `KINDS=${spanKinds()}`, SPANS_AWK, `${dir}/ledger.2`], { timeoutMs: 120_000 })
   // Another account's rate must not stay on screen: a failed run after a switch clears it.
   if (q.exitCode !== 0) return acc === calibrated.acc ? undefined : []
   calibrated = { at: now, acc }

@@ -10,6 +10,7 @@ What this repo has learned: the owner's answers, rules they set, and mistakes no
 
 ## Mistakes not to repeat
 - [Mod version in both files](mod-version-both-files.md) · plugin.json and hooks/version.ts, run tests/mod-version.sh
+- [usage-band share check](usage-band-share-check.md) · test the rates against the bars alone (about 6 to 1); add promotions to PROMOS
 
 ## Reference
 - [macOS runner queue timeout](macos-runner-queue-timeout.md) · 15m "not acquired by Runner" is GitHub, not code
