@@ -1,8 +1,10 @@
 # skills
 
+> **usage-band and retro are archived here.** They live in [Lydra](https://github.com/Esi-Abolfazl/Lydra#lydra-band-and-retro) now, as Lydra Band and Retro. Go there for new versions.
+
 These are the skills I use with coding agents every day. A skill is a folder of instructions your agent reads when a job calls for it: how to plan a change, test a running app, close a session, or check a price before you buy something.
 
-They work in Claude Code, Cursor, Codex and any other agent the [skills CLI](https://github.com/vercel-labs/skills) supports. There's also [usage-band](#usage-band), which shows your Claude limits above the prompt.
+They work in Claude Code, Cursor, Codex and any other agent the [skills CLI](https://github.com/vercel-labs/skills) supports.
 
 ## Install
 
@@ -61,7 +63,6 @@ You don't have to learn any commands. Ask for what you want in your own words, a
 |---|---|
 | [qa-engineer](skills/qa-engineer/SKILL.md) | Uses your running app the way a tester would and reports the bugs. It never fixes them itself |
 | [wrap](skills/wrap/SKILL.md) | Cleans up, reviews, runs the tests, then commits, pushes or opens a PR if you asked for that |
-| [retro](skills/retro/SKILL.md) | Looks back at the session and suggests up to three changes to your rules. Nothing changes until you say yes |
 
 **Read and write**
 
@@ -82,31 +83,6 @@ You don't have to learn any commands. Ask for what you want in your own words, a
 | [mac-disk-cleanup](skills/mac-disk-cleanup/SKILL.md) | Finds what's filling your Mac and deletes only what you approve |
 
 Many of these hand work to each other. A bug found by `qa-engineer` becomes a handoff, `plan-draft` turns it into a plan, and `wrap` commits the result. [How they fit together](docs/workflow.md) has the whole picture.
-
-## usage-band
-
-This one is a mod: a plugin that changes how Claude Code looks. It puts your 5-hour and 7-day limits above the prompt, and warns you when you're on pace to run out before the reset. Next to them you get the tokens, context, cost and last test run of the session.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/usage-band-dark.png">
-  <img src="docs/images/usage-band-light.png" alt="Two usage bands. The blue one, labeled WORK, is at 72% of its 5-hour limit and warns that it will be full in 1 hour 19 minutes. The green one, labeled HOME, is at 12%.">
-</picture>
-
-The numbers in this picture are made up. Click a card to see the details behind it.
-
-```bash
-claude plugin install usage-band --marketplace Esi-Abolfazl/skills
-```
-
-In the desktop app, install it like the skills above, but pick `usage-band`.
-
-If you have more than one account, give each one a color and a label. Run this once in each account's window:
-
-```
-/usage-band frame blue WORK
-```
-
-[More about usage-band](docs/usage-band.md) covers the details pane, the frame options and the files it keeps.
 
 ## Updates
 
@@ -130,7 +106,6 @@ Plugins can also update themselves, but Claude Code leaves that off for marketpl
 - `pr-summary` and `task-summary` use the access you already have: a connected MCP server, or a signed-in `gh`, `az` or `glab`. If nothing works, they say what's missing. I use them with GitHub and Azure DevOps every day, and other hosts much less.
 - Some skills run small Python scripts, and those need [uv](https://docs.astral.sh/uv/).
 - `wrap` comes with an optional hook that catches a plain `git commit` and sends it through the review first. [How to turn it on](docs/commit-gate.md).
-- `retro` can run by itself at the end of a session. [How to set it up](docs/retro.md).
 
 ## Change or add a skill
 

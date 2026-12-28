@@ -4,7 +4,7 @@ Each stage has one front door.
 
 | Stage | Skills | Writes |
 |---|---|---|
-| Truth | the project's AGENTS.md or CLAUDE.md, product docs | nothing: the skills read them; their owner changes them, and retro proposes rule changes |
+| Truth | the project's AGENTS.md or CLAUDE.md, product docs | nothing: the skills read them; their owner changes them, and [retro](https://github.com/Esi-Abolfazl/Lydra) proposes rule changes |
 | Decide | product-manager (judge, break down) | a verdict or a proposal; writes nothing |
 | Board | product-manager (board) | the project's board or tracker, else `.pm/`; anti-goals only on the owner's yes; promoting a handoff moves it into a brief |
 | Docs | project-documents | the owning doc for each fact, and the Definition of Done before anything is called done |

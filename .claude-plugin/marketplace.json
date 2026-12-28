@@ -3,7 +3,7 @@
   "owner": {
     "name": "Esi-Abolfazl"
   },
-  "description": "Agent skills and Claude Code mods from Esi-Abolfazl/skills",
+  "description": "Agent skills from Esi-Abolfazl/skills",
   "plugins": [
     {
       "name": "skills",
@@ -12,8 +12,12 @@
     },
     {
       "name": "usage-band",
-      "source": "./mods/usage-band",
-      "description": "Pill band above the prompt: 5h/7d limits, tokens, context, compactions, agent time, cost, tests"
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/Esi-Abolfazl/Lydra.git",
+        "path": "tools/lydra-band"
+      },
+      "description": "Now Lydra Band, from the Lydra repo. This entry keeps the old name so that existing installs get updates"
     }
   ]
 }
