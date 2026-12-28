@@ -92,8 +92,8 @@ Step 7 runs with `s` or `m`, or when unpushed commits do not match the style of 
 
 End with two sections:
 
-- **Landed:** one line per meaningful change, the review kind (light or full) and verdict, the gate commands and results, the commits or the draft message. Add the merge, or the PR's URL and shipped SHA ("not shipped" and what it waits on).
-- **Needs you:** what only the user can do or decide: migrations, env vars, settings, debt follow-ups, Ship settings you assumed, unpushed commits. "Nothing" is a valid answer.
+- **Landed:** one line per meaningful change, the review kind (light or full) and verdict, the gate commands and results, the commits or the draft message, and the count of unpushed commits. After a commit-only request, never ask about the push. Add the merge, or the PR's URL and shipped SHA ("not shipped" and what it waits on).
+- **Needs you:** what only the user can do or decide: migrations, env vars, settings, debt follow-ups, Ship settings you assumed. "Nothing" is a valid answer.
 
 ## Help
 
