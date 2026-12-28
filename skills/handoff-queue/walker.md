@@ -8,7 +8,7 @@ Run the `qa-engineer` skill in acceptance mode with `dry-run`. Where it differs 
 
 ## Rules
 
-- **Writes:** notes, screenshots and outputs go only in your walk folder. Two things outside it are allowed: what an acceptance command itself produces (a rebuilt page), and a temporary worktree of the base commit, removed at the end. Never create `docs/qa.md`. Never commit, stage, stash or push.
+- **Writes:** notes, screenshots and outputs go only in your walk folder. Two things outside it are allowed: what an acceptance command itself produces (a rebuilt page), and a temporary worktree of the base commit, removed at the end. Never create or change `docs/qa.md` in the project: when it is missing, its draft goes in your walk folder as `qa.md`. Never commit, stage, stash or push.
 - **Every item walks the screen that shows its effect.** A backend-only item is not exempt: walk the screen that renders the change, or the staff screen that reads it. When no screen reaches it (a refactor, a constant no page renders, a project with no UI), write "no screen shows this effect" and say where you looked. The real output of the acceptance commands is then the evidence.
 - **A line that is a command:** run it exactly as written, and save its output as a text file. A line about a screen: walk it in a real browser.
 - **Browser:** use the one that the user's or the project's rules name. With none named, use the host's browser pane or the project's own driver. Other agents can share it: open your own tab, and pass its id on every call.
@@ -20,4 +20,4 @@ Run the `qa-engineer` skill in acceptance mode with `dry-run`. Where it differs 
 
 ## Hand back
 
-Save `walk.md` in your walk folder: one row per line with PASS, FAIL or NOT CHECKED, the value you saw, and the evidence file. A line you could not reach is NOT CHECKED, with the reason. Stop the servers and close the tabs you opened. Reply with the table and anything you could not do.
+Save `walk.md` in your walk folder: one row per line with PASS, FAIL or NOT CHECKED, the value you saw, and the evidence file. A line you could not reach is NOT CHECKED, with the reason. Stop the servers and close the tabs you opened. Reply with the table, anything you could not do, and the path of the `qa.md` draft or the lines to correct in `docs/qa.md`.

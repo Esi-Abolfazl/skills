@@ -38,6 +38,7 @@ Never add a tool or MCP server to the project without the approval its policy as
    **No adapter:** draft one from the repo with `adapter.md` before the seed and the rest of the preflight. Write it to `docs/qa.md`, uncommitted, and name the file in the report.
    - Someone is there to answer: show it, and wait for an OK before hunting.
    - Nobody is there (a schedule, a queue, "while I sleep"): hunt on the draft, against a local or dev build only, never a shared or production one. Mark the adapter "draft, unconfirmed" in the run header and in the report. If the draft cannot settle that the target is a dev build, or that no real message goes out, stop and report that.
+   - The run must not change the project (`dry-run`, a walk brief, "change nothing"): write the draft as `qa.md` in the evidence folder instead, and hunt on it. The report hands it over, so the next run does not start from zero.
 
 2. **Write the run header** to `run.md` in the evidence folder before the first action. The report repeats it. Every field is present, and an unresolved one says so: surface, branch, HEAD, dirty files, adapter (draft when this run wrote it or its status line says so, otherwise confirmed), the preflight sources read and each expected one that was missing, front door (step 3), driver, browser or device with its OS version, role or tenant, seed state. A finding without it can't be rerun.
 
@@ -70,7 +71,7 @@ Never add a tool or MCP server to the project without the approval its policy as
 
 8. **Record now, file after the walk.** Before step 7's replay, write a short record in `run.md`: a title, the numbered steps, expected and actual, and the screenshot path. Never start the next journey while a finding or its journey line is not in `run.md`: a run can die at any moment (a dropped connection, a usage limit), and screenshots with no record are lost work. When the walk ends, file each proven finding in the shape of `finding.md` to the adapter's sink, the worst one first. With `dry-run` or the adapter's dry-run switch (`DRY_RUN=1`), write the record in the evidence folder and file nothing.
 
-9. **Finish.** Clean up as `finding.md` describes, run the adapter's secret check, then report as `finding.md`'s "The report" lists.
+9. **Finish.** Correct the adapter: each line this run proved wrong, and each fact it had to look up. A run that must not change the project puts these corrections in the report. Clean up as `finding.md` describes, run the adapter's secret check, then report as `finding.md`'s "The report" lists.
 
 ## Acceptance mode
 

@@ -106,7 +106,8 @@ The brief, Never, Human QA, Parking and Common mistakes apply to all three (a bo
 - A walk that broke the brief (the walker saw the diff, or graded an old build) does not count, either way: get a new one.
 - An acceptance line that is NOT CHECKED: the item is not Done. List it under a "Walk blocked" line in the report with the reason, and count it separately in the headline.
 - **No fresh agent can start:** follow walker.md yourself, and write "walked by its builder" in `walk.md` and in the report. In a milestone queue that item does not merge: it stops on its pushed branch, listed under Decide.
-- Screenshots and state files never appear in a commit.
+- **Keep what the walker learned about the app.** Save its `qa.md` draft as `docs/qa.md`, or make its corrections there, in a commit of its own. The next walk then starts from it.
+- Screenshots and other state files never appear in a commit.
 
 ## Parking
 

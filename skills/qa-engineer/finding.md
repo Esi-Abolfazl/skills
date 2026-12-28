@@ -59,3 +59,4 @@ In this order, after two or three plain sentences with the result:
 5. The preflight and "isn't a bug" sources read, and each expected one that was missing. A missing source raises the risk of a false finding, and so does a draft adapter.
 6. Dedupe outcome, filing status ("dry run" when nothing was filed), secret-check result, and cleanup with anything left behind.
 7. A plain statement that no fix was made and nothing was shipped.
+8. The adapter, when the run could not save it: "Save `<evidence folder>/qa.md` as `docs/qa.md`", or the exact lines to correct in it. Whoever started the run does this before the evidence folder goes, and leaves the file uncommitted for the next commit of the project.

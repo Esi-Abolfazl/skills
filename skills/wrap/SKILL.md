@@ -61,7 +61,7 @@ Fix what the review finds instead of reporting it. BLOCK and HIGH findings block
 
 ## 5. Docs
 
-Update each doc the change made stale: the ones the review named, and each README that covers the change. Read that README as its user would, for a missing setup step, file, dependency or secret. Say why when none apply.
+Update each doc the change made stale: the ones the review named, and each README that covers the change. Read that README as its user would, for a missing setup step, file, dependency or secret. Say why when none apply. A `docs/qa.md` that a QA run of this session wrote or corrected is part of the change: commit it too.
 
 ## 6. Go green
 
