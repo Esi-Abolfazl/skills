@@ -6,6 +6,7 @@ What this repo has learned: the owner's answers, rules they set, and mistakes no
 - [AFK rules](afk-owner-rules.md) · never stop on a question, log decisions so they can be switched, use QA more
 
 ## Rules and choices
+- [Moved things keep their links](moved-things-keep-links.md) · a public page that moves leaves a page that points to the new place
 - [usage-band entry stays](usage-band-entry-stays.md) · the marketplace entry keeps its name and points at Lydra
 
 ## Mistakes not to repeat

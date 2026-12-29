@@ -1,6 +1,6 @@
 # skills
 
-> **usage-band and retro are archived here.** They live in [Lydra](https://github.com/Esi-Abolfazl/Lydra#lydra-band-and-retro) now, as Lydra Band and Retro. Go there for new versions.
+> **[usage-band](mods/usage-band/README.md) and [retro](skills/retro/README.md) moved.** They live in [Lydra](https://github.com/Esi-Abolfazl/Lydra#lydra-band-and-retro) now, as Lydra Band and Retro. Go there for new versions.
 
 These are the skills I use with coding agents every day. A skill is a folder of instructions your agent reads when a job calls for it: how to plan a change, test a running app, close a session, or check a price before you buy something.
 

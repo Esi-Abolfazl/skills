@@ -31,4 +31,4 @@ uv run tests/skill-lint.py                  # every SKILL.md: strict YAML frontm
 claude plugin validate .                      # the marketplace
 ```
 
-usage-band and retro live in the Lydra repo. The marketplace entry `usage-band` stays and points there: a renamed or removed entry cuts existing installs off from updates.
+usage-band and retro live in the Lydra repo. The marketplace entry `usage-band` stays and points there: a renamed or removed entry cuts existing installs off from updates. The pages at their old links (`skills/retro/`, `mods/usage-band/`, `docs/retro.md`, `docs/usage-band.md`) stay too. `skills/retro/` gets no `SKILL.md`, or installers would offer the page as a skill.
