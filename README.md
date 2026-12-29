@@ -1,6 +1,6 @@
 # skills
 
-> **[usage-band](mods/usage-band/README.md) and [retro](skills/retro/README.md) moved.** They live in [Lydra](https://github.com/Esi-Abolfazl/Lydra#lydra-band-and-retro) now, as Lydra Band and Retro. Go there for new versions.
+> **[usage-band](mods/usage-band/README.md) and [retro](skills/retro/README.md) moved.** They live in [Lydra](https://github.com/Esi-Abolfazl/Lydra#lydra-band-and-retro) now, as Lydra Band and Retro. Already have usage-band from here? Its page shows how to update it.
 
 These are the skills I use with coding agents every day. A skill is a folder of instructions your agent reads when a job calls for it: how to plan a change, test a running app, close a session, or check a price before you buy something.
 
@@ -92,11 +92,10 @@ If you used the skills CLI:
 npx skills update
 ```
 
-If you used the plugins:
+If you used the plugin:
 
 ```bash
 claude plugin update skills@esi-abolfazl
-claude plugin update usage-band@esi-abolfazl
 ```
 
 Plugins can also update themselves, but Claude Code leaves that off for marketplaces like this one. To turn it on, type `/plugin` in a Claude Code terminal session, open the **Marketplaces** tab, select `esi-abolfazl` and turn on auto-update.
